@@ -1,0 +1,58 @@
+name: RxPrice CI (FastAPI + PostGIS)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  integration-tests:
+    runs-on: ubuntu-latest
+
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: rxuser
+          POSTGRES_PASSWORD: rxpass
+          POSTGRES_DB: rxprice
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U rxuser -d rxprice"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://rxuser:rxpass@127.0.0.1:5433/rxprice
+      JWT_SECRET: ci-test-secret-key
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Apply ordered PostGIS migrations (Phases 1-4)
+        env:
+          PGPASSWORD: rxpass
+        run: |
+          which psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+          for file in db/init.sql db/phase2.sql db/phase3.sql db/phase4.sql; do
+            echo "Running $file..."
+            psql -h 127.0.0.1 -p 5433 -U rxuser -d rxprice -v ON_ERROR_STOP=1 -f "$file"
+          done
+
+      - name: Run pytest integration suite
+        run: pytest
