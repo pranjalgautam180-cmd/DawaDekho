@@ -10,7 +10,7 @@ from typing import Literal
 from uuid import UUID
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from psycopg.errors import UniqueViolation
@@ -18,6 +18,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
+from app.ocr import extract_text_from_image
 from app.auth import assert_pharmacy_access, get_current_user, require_admin
 from app.phase4 import SlidingWindowRateLimiter, router as phase4_router, seed_demo_users
 from app.schemas import (
@@ -396,22 +397,51 @@ async def compare_nearby_prices(
 # =========================================================
 
 @app.post("/api/v1/prescriptions/parse", response_model=PrescriptionResponse, status_code=status.HTTP_201_CREATED)
-async def parse_prescription(payload: PrescriptionParseRequest):
-    raw_text = (payload.raw_text or "").strip()
+async def parse_prescription(request: Request):
+    """
+    Accepts either:
+      - multipart/form-data with an uploaded prescription image (`file`) and/or `raw_text`
+      - application/json matching PrescriptionParseRequest (`raw_text`)
+    Extracts medicine lines via real OCR (Gemini Vision or Tesseract) and matches against drugs_master.
+    """
+    content_type = (request.headers.get("content-type") or "").lower()
+    raw_text = ""
+    patient_ref = "guest-patient"
     ocr_mode = "TEXT_PARSE"
+    image_key: str | None = None
 
-    if not raw_text:
-        if payload.image_filename:
-            ocr_mode = "SIMULATED_IMAGE_OCR"
-            raw_text = (
-                "Tab Telma 40mg 1-0-0 x1 strip\n"
-                "Tab Glycomet-SR 500 1-0-1 x2 strips\n"
-                "Tab Atorva 10mg HS x1 strip"
-            )
-        else:
+    if content_type.startswith("multipart/form-data"):
+        form = await request.form()
+        patient_ref = (str(form.get("patient_ref") or "guest-patient").strip()[:100]) or "guest-patient"
+        typed_text = str(form.get("raw_text") or "").strip()
+        upload = form.get("file")
+
+        extracted_text = ""
+        if upload is not None and hasattr(upload, "read"):
+            file_bytes = await upload.read()
+            if file_bytes:
+                extracted_text, ocr_mode, image_key = await extract_text_from_image(file_bytes)
+
+        combined_parts = [part for part in (extracted_text, typed_text) if part]
+        raw_text = "\n".join(combined_parts).strip()
+        if not raw_text:
             raise HTTPException(
                 status_code=400,
-                detail="Provide either prescription text (raw_text) or an image filename.",
+                detail="Upload a prescription image (`file`) or provide prescription text (`raw_text`).",
+            )
+    else:
+        try:
+            body = await request.json()
+            payload = PrescriptionParseRequest.model_validate(body)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid request payload: {exc}")
+
+        patient_ref = payload.patient_ref
+        raw_text = (payload.raw_text or "").strip()
+        if not raw_text:
+            raise HTTPException(
+                status_code=400,
+                detail="Provide `raw_text` in JSON or upload an image via multipart/form-data.",
             )
 
     lines = [ln.strip() for ln in re.split(r"[\r\n,;]+", raw_text) if ln.strip()]
@@ -489,8 +519,8 @@ async def parse_prescription(payload: PrescriptionParseRequest):
             await conn.execute(
                 insert_sql,
                 {
-                    "patient_ref": payload.patient_ref,
-                    "image_key": f"local-dev://{payload.image_filename}" if payload.image_filename else None,
+                    "patient_ref": patient_ref,
+                    "image_key": image_key,
                     "raw_text": raw_text,
                     "ocr_mode": ocr_mode,
                     "parsed_items": Jsonb(parsed_items),

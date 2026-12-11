@@ -3,3 +3,7 @@ uvicorn[standard]>=0.34.0
 psycopg[binary,pool]>=3.2.10
 pydantic>=2.10.4
 python-dotenv>=1.0.1
+python-multipart>=0.0.18
+Pillow>=11.0.0
+pytesseract>=0.3.13
+httpx>=0.28.0
