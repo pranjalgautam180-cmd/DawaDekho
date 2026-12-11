@@ -1,0 +1,25 @@
+services:
+  postgis:
+    image: postgis/postgis:16-3.4
+    container_name: rx-postgis
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rxuser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rxpass}
+      POSTGRES_DB: ${POSTGRES_DB:-rxprice}
+    ports:
+      - "5433:5432"
+    volumes:
+      - rx_pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./db/phase2.sql:/docker-entrypoint-initdb.d/02-phase2.sql:ro
+      - ./db/phase3.sql:/docker-entrypoint-initdb.d/03-phase3.sql:ro
+      - ./db/phase4.sql:/docker-entrypoint-initdb.d/04-phase4.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rxuser} -d ${POSTGRES_DB:-rxprice}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  rx_pgdata:
