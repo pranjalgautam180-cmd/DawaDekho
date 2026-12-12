@@ -15,6 +15,7 @@ services:
       - ./db/phase2.sql:/docker-entrypoint-initdb.d/02-phase2.sql:ro
       - ./db/phase3.sql:/docker-entrypoint-initdb.d/03-phase3.sql:ro
       - ./db/phase4.sql:/docker-entrypoint-initdb.d/04-phase4.sql:ro
+      - ./db/orders.sql:/docker-entrypoint-initdb.d/05-orders.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rxuser} -d ${POSTGRES_DB:-rxprice}"]
       interval: 5s

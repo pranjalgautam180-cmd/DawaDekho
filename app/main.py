@@ -21,6 +21,7 @@ from psycopg_pool import AsyncConnectionPool
 from app.ocr import extract_text_from_image
 from app.auth import assert_pharmacy_access, get_current_user, require_admin
 from app.phase4 import SlidingWindowRateLimiter, router as phase4_router, seed_demo_users
+from app.orders import router as orders_router
 from app.schemas import (
     BasketLineQuote,
     BasketOptimizeRequest,
@@ -82,6 +83,7 @@ app.add_middleware(
 
 app.add_middleware(SlidingWindowRateLimiter, max_requests=120, window_seconds=60)
 app.include_router(phase4_router)
+app.include_router(orders_router)
 
 
 def generate_voucher_code() -> str:

@@ -308,6 +308,24 @@
         <div id="auth-feedback" class="hidden text-xs p-2.5 rounded-lg"></div>
       </div>
 
+            <!-- Reserve & Order: Merchant Incoming Orders Queue -->
+      <div id="merchant-orders-card" class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+        <div class="flex flex-wrap justify-between items-start gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">Incoming Prescription Orders (Reserve & Pickup / COD)</h2>
+            <p class="text-xs text-slate-500">Review patient reservations, verify prescriptions, and update fulfillment status.</p>
+          </div>
+          <button type="button" onclick="loadMerchantOrders()" class="px-3.5 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-lg hover:bg-slate-800">
+            Refresh Orders
+          </button>
+        </div>
+
+        <div id="merchant-orders-error" class="hidden text-xs p-3 rounded-lg bg-rose-50 text-rose-700 border border-rose-200"></div>
+        <div id="merchant-orders-list" class="space-y-3 text-xs text-slate-600">
+          Sign in as a Merchant or Admin and click <strong>Refresh Orders</strong> to view incoming reservations.
+        </div>
+      </div>
+
       <!-- Phase 4: B2B Local Demand Analytics Dashboard -->
       <div id="demand-analytics-card" class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
         <div class="flex flex-wrap justify-between items-start gap-2">
@@ -1230,6 +1248,7 @@
       fb.classList.add('hidden');
       renderAuthUI();
       await loadDemandAnalytics();
+      await loadMerchantOrders();
     }
 
     function logoutAuth() {
@@ -1315,6 +1334,85 @@
       }
       fb.className = 'text-xs p-2.5 rounded-lg bg-emerald-900/60 text-emerald-200 border border-emerald-700';
       fb.textContent = `Purged ${data.purged_prescriptions} expired prescription record(s).`;
+    }
+
+        // ==================== RESERVE & ORDER (MERCHANT QUEUE) ====================
+
+    async function loadMerchantOrders() {
+      const pid = document.getElementById('analytics-pharmacy-id').value.trim();
+      const errBox = document.getElementById('merchant-orders-error');
+      const listEl = document.getElementById('merchant-orders-list');
+      if (!pid) return;
+
+      const res = await fetch(`/api/v1/pharmacies/${encodeURIComponent(pid)}/orders`, {
+        headers: authHeaders()
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        errBox.textContent = data.detail || 'Sign in as the store merchant or admin to view orders.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+
+      errBox.classList.add('hidden');
+      if (!data.length) {
+        listEl.innerHTML = '<div class="p-4 text-center text-slate-500 bg-slate-50 rounded-lg border border-slate-200">No incoming orders for this pharmacy yet.</div>';
+        return;
+      }
+
+      const nextActions = {
+        PLACED: [
+          { label: 'Approve Rx', status: 'PHARMACIST_APPROVED', cls: 'bg-teal-600 hover:bg-teal-700 text-white' },
+          { label: 'Reject', status: 'REJECTED', cls: 'bg-rose-100 hover:bg-rose-200 text-rose-800' }
+        ],
+        PHARMACIST_APPROVED: [
+          { label: 'Ready for Pickup', status: 'READY_FOR_PICKUP', cls: 'bg-indigo-600 hover:bg-indigo-700 text-white' },
+          { label: 'Out for Delivery', status: 'OUT_FOR_DELIVERY', cls: 'bg-amber-500 hover:bg-amber-600 text-white' }
+        ],
+        READY_FOR_PICKUP: [
+          { label: 'Mark Completed', status: 'COMPLETED', cls: 'bg-emerald-600 hover:bg-emerald-700 text-white' }
+        ],
+        OUT_FOR_DELIVERY: [
+          { label: 'Mark Completed', status: 'COMPLETED', cls: 'bg-emerald-600 hover:bg-emerald-700 text-white' }
+        ]
+      };
+
+      listEl.innerHTML = data.map(o => {
+        const actions = (nextActions[o.status] || []).map(a =>
+          `<button type="button" onclick="updateOrderStatus('${o.order_code}', '${a.status}')" class="px-2.5 py-1 rounded font-semibold ${a.cls}">${a.label}</button>`
+        ).join(' ');
+        const itemsText = o.items.map(i => `${i.brand_name} (${i.strength}) x${i.quantity}`).join(', ');
+        return `
+          <div class="p-3.5 rounded-lg border border-slate-200 bg-slate-50 space-y-2">
+            <div class="flex flex-wrap justify-between items-center gap-2">
+              <div>
+                <span class="font-mono font-bold text-slate-900">${o.order_code}</span>
+                <span class="ml-2 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-teal-100 text-teal-800">${o.status.replace(/_/g, ' ')}</span>
+                <span class="ml-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-200 text-slate-700">${o.fulfillment_type}</span>
+              </div>
+              <div class="font-bold text-slate-900">?${Number(o.total_payable).toFixed(2)} <span class="text-emerald-700 font-normal">(Saved ?${Number(o.total_savings).toFixed(2)})</span></div>
+            </div>
+            <div class="text-slate-700"><strong>${o.patient_name}</strong> ? ${o.patient_phone}${o.delivery_address ? ` ? ${o.delivery_address}` : ''}</div>
+            <div class="text-slate-600">${itemsText}</div>
+            ${actions ? `<div class="flex flex-wrap gap-2 pt-1">${actions}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function updateOrderStatus(orderCode, newStatus) {
+      const res = await fetch(`/api/v1/orders/${encodeURIComponent(orderCode)}/status`, {
+        method: 'PATCH',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ status: newStatus })
+      });
+      if (res.ok) {
+        await loadMerchantOrders();
+      } else {
+        const data = await res.json();
+        alert(data.detail || 'Could not update order status.');
+      }
     }
 
     // Initialize empty basket state & auth session on page load
