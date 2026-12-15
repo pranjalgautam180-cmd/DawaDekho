@@ -55,7 +55,7 @@ pool: AsyncConnectionPool | None = None
 async def _ensure_cloud_schema() -> None:
     if not DATABASE_URL:
         return
-    async with await psycopg.AsyncConnection.connect(DATABASE_URL, autocommit=True) as conn:
+    async with psycopg.AsyncConnection.connect(DATABASE_URL, autocommit=True) as conn:
         cur = await conn.execute("SELECT to_regclass('public.drugs_master');")
         row = await cur.fetchone()
         exists = (row[0] if isinstance(row, tuple) else row.get("to_regclass")) if row else None
@@ -83,8 +83,8 @@ async def lifespan(app: FastAPI):
     )
     await pool.open()
     app.state.pool = pool
-    await seed_demo_users(pool)
     await _ensure_cloud_schema()
+    await seed_demo_users(pool)
     yield
     await pool.close()
 
