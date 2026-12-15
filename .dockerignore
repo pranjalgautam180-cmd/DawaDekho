@@ -1,0 +1,13 @@
+.venv
+.git
+.github
+.pytest_cache
+.vscode
+__pycache__
+*.pyc
+.env
+.env.local
+.neon
+neon.ts
+node_modules
+tests
