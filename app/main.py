@@ -51,7 +51,6 @@ VOUCHER_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 pool: AsyncConnectionPool | None = None
 
 
-@asynccontextmanager
 async def _ensure_cloud_schema() -> None:
     if not DATABASE_URL:
         return
@@ -70,6 +69,7 @@ async def _ensure_cloud_schema() -> None:
                 await conn.execute(sql_file.read_text(encoding="utf-8"))
 
 
+@asynccontextmanager
 async def lifespan(app: FastAPI):
     global pool
     pool = AsyncConnectionPool(
