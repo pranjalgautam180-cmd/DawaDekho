@@ -54,7 +54,7 @@ pool: AsyncConnectionPool | None = None
 async def _ensure_cloud_schema() -> None:
     if not DATABASE_URL:
         return
-    async with psycopg.AsyncConnection.connect(DATABASE_URL, autocommit=True) as conn:
+    async with await psycopg.AsyncConnection.connect(DATABASE_URL, autocommit=True, prepare_threshold=None) as conn:
         cur = await conn.execute("SELECT to_regclass('public.drugs_master') AS tbl;")
         row = await cur.fetchone()
         exists = (row["tbl"] if isinstance(row, dict) else row[0]) if row else None
