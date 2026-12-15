@@ -1,3 +1,4 @@
+import asyncio
 from difflib import SequenceMatcher
 import math
 import os
@@ -109,13 +110,29 @@ def score_medicine_match(query: str, brand_name: str, salt_name: str) -> float:
     return round(min(1.0, base_score + prefix_bonus + substring_bonus + strength_bonus), 4)
 
 
+_PATTERN_RE = re.compile(r"\b([0-3](?:\.5)?)-([0-3](?:\.5)?)-([0-3](?:\.5)?)(?:-([0-3](?:\.5)?))?\b", re.I)
+_FREQ_RE = re.compile(
+    r"\b(?:qid|four\s+times|tds|tid|thrice\s+daily|teen\s+baar|bd|bid|twice\s+daily|subah[\s-]+sham|do\s+baar|od|once\s+daily|once\s+a\s+day|hs|sos)\b",
+    re.I,
+)
+_DUR_RE = re.compile(
+    r"(?:for|x|\*)?\s*(\d{1,3})\s*(days?|din|dino|weeks?|hafte|hafta|months?|mahine|mahina)\b",
+    re.I,
+)
+_STRIP_NUM_RE = re.compile(r"\b(\d{1,3})\s*(?:strips?|packs?|patta|patte|pattas|bottles?|tubes?|vials?)\b", re.I)
+_STRIP_WORD_RE = re.compile(r"\b(ek|do|teen|char|paanch)\s*(?:patta|patte|pattas|strip|strips|pack|packs)\b", re.I)
+_X_QTY_RE = re.compile(r"(?:x|\*)\s*(\d{1,2})\b", re.I)
+_FORM_PREFIX_RE = re.compile(r"\b(?:tab|tablet|tablets|cap|capsule|capsules|syp|syrup|inj|injection|oint|ointment|drop|drops)\.?(?=\s|$)", re.I)
+_HINDI_NUMS = {"ek": 1, "do": 2, "teen": 3, "char": 4, "paanch": 5}
+
+
 def parse_schedule_from_text(text: str) -> tuple[float | None, int | None, str | None]:
-    """Fallback parser for patterns like '1-0-1 x 15 days', 'BD for 10 days', or 'subah-sham 7 din'."""
+    """Parses schedules like '1-0-1 x 15 days', 'BD for 10 days', or 'subah-sham 7 din'."""
     low = text.lower()
     daily_doses: float | None = None
     sched_label: str | None = None
 
-    pattern_match = re.search(r"\b([0-3](?:\.5)?)-([0-3](?:\.5)?)-([0-3](?:\.5)?)(?:-([0-3](?:\.5)?))?\b", low)
+    pattern_match = _PATTERN_RE.search(low)
     if pattern_match:
         parts = [float(g) for g in pattern_match.groups() if g is not None]
         total = sum(parts)
@@ -132,7 +149,7 @@ def parse_schedule_from_text(text: str) -> tuple[float | None, int | None, str |
         daily_doses, sched_label = 1.0, "OD"
 
     duration_days: int | None = None
-    dur_match = re.search(r"(?:for|x|\*)?\s*(\d{1,3})\s*(days?|din|dino|weeks?|hafte|hafta|months?|mahine|mahina)\b", low)
+    dur_match = _DUR_RE.search(low)
     if dur_match:
         val = int(dur_match.group(1))
         unit = dur_match.group(2)
@@ -144,6 +161,58 @@ def parse_schedule_from_text(text: str) -> tuple[float | None, int | None, str |
             duration_days = val
 
     return daily_doses, duration_days, sched_label
+
+
+def fallback_extract_medicines(raw_text: str) -> list[ExtractedMedicine]:
+    """Offline fallback parser that extracts clean medicine queries, strip counts, and dosage schedules."""
+    normalized_lines = re.sub(r"\s+(?:and|aur|\u0914\u0930|&)\s+", "\n", raw_text, flags=re.I)
+    items: list[ExtractedMedicine] = []
+
+    for raw_line in normalized_lines.replace(",", "\n").replace(";", "\n").splitlines():
+        line = " ".join(raw_line.strip().lstrip("-*0123456789. ").split())
+        if len(line) < 2:
+            continue
+
+        daily_doses, duration_days, sched_label = parse_schedule_from_text(line)
+
+        cleaned = _PATTERN_RE.sub(" ", line)
+        cleaned = _FREQ_RE.sub(" ", cleaned)
+        cleaned = _DUR_RE.sub(" ", cleaned)
+
+        explicit_strips: int | None = None
+        m_strip = _STRIP_NUM_RE.search(cleaned)
+        if m_strip:
+            explicit_strips = max(1, min(200, int(m_strip.group(1))))
+            cleaned = _STRIP_NUM_RE.sub(" ", cleaned)
+        else:
+            m_word = _STRIP_WORD_RE.search(cleaned)
+            if m_word:
+                explicit_strips = _HINDI_NUMS.get(m_word.group(1).lower(), 1)
+                cleaned = _STRIP_WORD_RE.sub(" ", cleaned)
+            else:
+                m_x = _X_QTY_RE.search(cleaned)
+                if m_x:
+                    explicit_strips = max(1, min(200, int(m_x.group(1))))
+                    cleaned = _X_QTY_RE.sub(" ", cleaned)
+
+        cleaned = _FORM_PREFIX_RE.sub(" ", cleaned)
+        cleaned = " ".join(cleaned.split()).strip(" -:,.")
+        if len(cleaned) < 2:
+            cleaned = line
+
+        items.append(
+            ExtractedMedicine(
+                medicine_query=cleaned,
+                strength=None,
+                explicit_strips=explicit_strips,
+                daily_doses=daily_doses,
+                duration_days=duration_days,
+                dosage_note=sched_label,
+                quantity=explicit_strips or 1,
+            )
+        )
+
+    return items[:10]
 
 
 def apply_dosage_strip_math(
@@ -184,8 +253,8 @@ def apply_dosage_strip_math(
 
     daily_str = f"{int(daily)}/day" if float(daily).is_integer() else f"{daily}/day"
     pack_str = int(p_size) if p_size.is_integer() else p_size
-    prefix = sched_label if sched_label and "×" not in sched_label else daily_str
-    item.dosage_note = f"{prefix} × {days}d = {total_units} {u_norm} → {strips} pack{'s' if strips > 1 else ''} of {pack_str}"
+    prefix = sched_label if sched_label and "\u00d7" not in sched_label else daily_str
+    item.dosage_note = f"{prefix} \u00d7 {days}d = {total_units} {u_norm} \u2192 {strips} pack{'s' if strips > 1 else ''} of {pack_str}"
     return item
 
 
@@ -196,28 +265,41 @@ async def parse_prescription_text(prescription_text: str, language: str = "en") 
 
     lang_label = "Hindi (Devanagari script)" if language == "hi" else "English"
     client = genai.Client(api_key=api_key)
-    response = await client.aio.models.generate_content(
-        model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-        contents=f"User language: {lang_label}\nUser input:\n{prescription_text}",
-        config=types.GenerateContentConfig(
-            system_instruction=(
-                "You are a pharmacy search assistant for DawaDekho in India. "
-                "Users may type or speak in English, Hindi, or Hinglish. "
-                "1) If the user names medicines, brands, or salts (e.g. 'do patta dolo 650 aur pan 40' or 'Tab Glycomet SR 500 1-0-1 for 15 days'), "
-                "set intent='medicine_list', normalize medicine_query to standard English spelling (excluding schedule/days from medicine_query), "
-                "and extract strength, explicit_strips (only if strip/pack count is directly stated), "
-                "daily_doses (e.g. '1-0-1'->2, '1-1-1'->3, 'OD'->1, 'BD'/'subah-sham'->2), duration_days (e.g. '15 days'->15, '10 din'->10, '1 month'->30), "
-                "and dosage_note (e.g. '1-0-1 × 15 days'). Write a 1-sentence confirmation in reply_in_user_language. "
-                "2) If the user ONLY describes symptoms (e.g. fever, headache, bukhar, sar dard, khansi) without naming medicines, "
-                "set intent='symptom_query', leave items=[], do NOT prescribe or recommend specific medicines, "
-                "and write a brief, polite reply_in_user_language advising them to consult a doctor or licensed pharmacist "
-                "and pointing them to the nearby verified pharmacies listed below."
-            ),
-            response_mime_type="application/json",
-            response_schema=PrescriptionExtraction,
-            temperature=0.1,
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    config = types.GenerateContentConfig(
+        system_instruction=(
+            "You are a pharmacy search assistant for DawaDekho in India. "
+            "Users may type or speak in English, Hindi, or Hinglish. "
+            "1) If the user names medicines, brands, or salts (e.g. 'do patta dolo 650 aur pan 40' or 'Tab Glycomet SR 500 1-0-1 for 15 days'), "
+            "set intent='medicine_list', normalize medicine_query to standard English spelling (excluding schedule/days from medicine_query), "
+            "and extract strength, explicit_strips (only if strip/pack count is directly stated), "
+            "daily_doses (e.g. '1-0-1'->2, '1-1-1'->3, 'OD'->1, 'BD'/'subah-sham'->2), duration_days (e.g. '15 days'->15, '10 din'->10, '1 month'->30), "
+            "and dosage_note (e.g. '1-0-1 \u00d7 15 days'). Write a 1-sentence confirmation in reply_in_user_language. "
+            "2) If the user ONLY describes symptoms (e.g. fever, headache, bukhar, sar dard, khansi) without naming medicines, "
+            "set intent='symptom_query', leave items=[], do NOT prescribe or recommend specific medicines, "
+            "and write a brief, polite reply_in_user_language advising them to consult a doctor or licensed pharmacist "
+            "and pointing them to the nearby verified pharmacies listed below."
         ),
+        response_mime_type="application/json",
+        response_schema=PrescriptionExtraction,
+        temperature=0.1,
     )
-    if response.parsed is not None:
-        return response.parsed
-    return PrescriptionExtraction.model_validate_json(response.text or "{}")
+
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            response = await client.aio.models.generate_content(
+                model=model_name,
+                contents=f"User language: {lang_label}\nUser input:\n{prescription_text}",
+                config=config,
+            )
+            if response.parsed is not None:
+                return response.parsed
+            return PrescriptionExtraction.model_validate_json(response.text or "{}")
+        except Exception as exc:
+            last_exc = exc
+            if attempt == 0 and ("503" in str(exc) or "UNAVAILABLE" in str(exc).upper()):
+                await asyncio.sleep(0.6)
+                continue
+            raise
+    raise last_exc or RuntimeError("Gemini request failed")
