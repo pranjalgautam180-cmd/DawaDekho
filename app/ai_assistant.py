@@ -14,27 +14,21 @@ class ExtractedMedicine(BaseModel):
     strength: str | None = Field(default=None, description="Dosage strength such as 650mg or 40mg")
     explicit_strips: int | None = Field(
         default=None,
-        ge=1,
-        le=200,
-        description="Explicit strip/pack/bottle count if stated (e.g. '2 strips', 'x3', 'do patta'). Leave null if only daily schedule and days are given.",
+        description="Explicit strip/pack/bottle count ONLY if directly stated (e.g. '2 strips', 'x3', 'do patta'). Must be null when only daily schedule and days are given.",
     )
     daily_doses: float | None = Field(
         default=None,
-        ge=0.25,
-        le=24,
-        description="Total tablets/capsules per day from schedule: '1-0-1'->2, '1-1-1'->3, 'OD'/'1-0-0'/'0-0-1'->1, 'BD'/'twice daily'/'subah-sham'->2, 'TDS'->3. Leave null if not stated.",
+        description="Total tablets/capsules per day from schedule: '1-0-1'->2, '1-1-1'->3, 'OD'/'1-0-0'/'0-0-1'->1, 'BD'/'twice daily'/'subah-sham'->2, 'TDS'->3. Null if not stated.",
     )
     duration_days: int | None = Field(
         default=None,
-        ge=1,
-        le=365,
-        description="Treatment duration in days (e.g. '15 days'->15, '10 din'->10, '2 weeks'->14, '1 month'->30). Leave null if not stated.",
+        description="Treatment duration in days (e.g. '15 days'->15, '10 din'->10, '2 weeks'->14, '1 month'->30). Null if not stated.",
     )
     dosage_note: str | None = Field(
         default=None,
         description="Short schedule note if present, e.g. '1-0-1 × 15 days'",
     )
-    quantity: int = Field(default=1, ge=1, le=200, description="Requested strip/pack quantity (defaults to 1)")
+    quantity: int = Field(default=1, description="Requested strip/pack quantity (defaults to 1)")
 
 
 class PrescriptionExtraction(BaseModel):
@@ -221,12 +215,13 @@ def apply_dosage_strip_math(
     unit_type: str | None = None,
 ) -> ExtractedMedicine:
     """Computes required strip/pack quantity from daily_doses * duration_days / pack_size."""
-    if item.explicit_strips is not None and item.explicit_strips >= 1:
-        item.quantity = item.explicit_strips
-        return item
-
     daily = item.daily_doses
     days = item.duration_days
+
+    if item.explicit_strips is not None and item.explicit_strips >= 1:
+        if item.explicit_strips > 1 or not (daily and days):
+            item.quantity = min(200, int(item.explicit_strips))
+            return item
     sched_label = item.dosage_note
 
     if daily is None or days is None:
