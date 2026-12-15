@@ -1092,3 +1092,8 @@ async def optimize_multi_drug_basket(payload: BasketOptimizeRequest):
 @app.get("/health")
 async def health_check():
     return {"status": "ok", "service": "DawaDekho"}
+
+
+@app.get("/", include_in_schema=False)
+async def serve_frontend():
+    return FileResponse(FRONTEND_FILE)
