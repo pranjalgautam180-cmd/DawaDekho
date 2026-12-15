@@ -1220,10 +1220,66 @@
       reader.readAsDataURL(file);
     }
 
+    function clearOcrResults() {
+      activePrescriptionId = null;
+      if (typeof lastOcrAiMatchedItems !== 'undefined') {
+        lastOcrAiMatchedItems = [];
+      }
+      const hideIds = ['ocr-results-box', 'ocr-raw-transcript-wrap', 'handoff-basket-btn', 'ocr-ai-assist-box', 'ocr-ai-basket-bar'];
+      hideIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+      });
+      const clearTextIds = ['ocr-raw-transcript', 'ocr-confirm-msg', 'ocr-ai-status'];
+      clearTextIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = '';
+      });
+      const clearHtmlIds = ['ocr-items-list', 'ocr-ai-matches'];
+      clearHtmlIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = '';
+      });
+      const editEl = document.getElementById('ocr-ai-edit-text');
+      if (editEl) editEl.value = '';
+    }
+
     function clearRxImage() {
       document.getElementById('rx-file').value = '';
       document.getElementById('rx-preview-wrap').classList.add('hidden');
       document.getElementById('rx-preview-img').src = '';
+      const errBox = document.getElementById('ocr-error-box');
+      if (errBox) errBox.classList.add('hidden');
+      if (!document.getElementById('rx-text').value.trim()) {
+        clearOcrResults();
+      }
+    }
+
+    const _rxTextEl = document.getElementById('rx-text');
+    if (_rxTextEl) {
+      _rxTextEl.addEventListener('input', () => {
+        const hasFile = document.getElementById('rx-file')?.files?.length > 0;
+        if (!_rxTextEl.value.trim() && !hasFile) {
+          const errBox = document.getElementById('ocr-error-box');
+          if (errBox) errBox.classList.add('hidden');
+          clearOcrResults();
+        }
+      });
+    }
+
+    const _ocrAiEditEl = document.getElementById('ocr-ai-edit-text');
+    if (_ocrAiEditEl) {
+      _ocrAiEditEl.addEventListener('input', () => {
+        if (!_ocrAiEditEl.value.trim()) {
+          if (typeof lastOcrAiMatchedItems !== 'undefined') lastOcrAiMatchedItems = [];
+          const m = document.getElementById('ocr-ai-matches');
+          if (m) m.innerHTML = '';
+          const b = document.getElementById('ocr-ai-basket-bar');
+          if (b) b.classList.add('hidden');
+          const s = document.getElementById('ocr-ai-status');
+          if (s) s.textContent = '';
+        }
+      });
     }
 
     async function submitPrescriptionParse(e) {
@@ -1235,6 +1291,7 @@
       const btn = document.getElementById('rx-parse-submit-btn');
 
       errBox.classList.add('hidden');
+      clearOcrResults();
       if (!file && !rawText) {
         errBox.textContent = 'Upload a prescription photo or paste prescription lines first.';
         errBox.classList.remove('hidden');
