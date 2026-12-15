@@ -85,7 +85,7 @@ async def parse_prescription_text(prescription_text: str) -> PrescriptionExtract
 
     client = genai.Client(api_key=api_key)
     response = await client.aio.models.generate_content(
-        model="gemini-2.5-flash",
+        model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
         contents=f"Extract requested medicines, strengths, and quantities from:\n{prescription_text}",
         config=types.GenerateContentConfig(
             system_instruction=(
