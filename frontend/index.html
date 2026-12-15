@@ -184,7 +184,7 @@
 
         <form onsubmit="submitPrescriptionParse(event)" class="space-y-3 text-sm">
           <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Upload Prescription Photo (PNG, JPG, WEBP ? max 5 MB ? Real OCR)</label>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Upload Prescription Photo (PNG, JPG, WEBP &middot; max 5 MB &middot; Real OCR)</label>
             <input id="rx-file" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewRxImage(event)" class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-teal-50 file:text-teal-700 hover:file:bg-teal-100" />
             <div id="rx-preview-wrap" class="hidden mt-2.5 p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-start justify-between gap-3">
               <div class="flex items-center gap-3">
@@ -536,6 +536,43 @@
   const ttsHintEl = document.getElementById("dd-ai-tts-hint");
   const resultsEl = document.getElementById("dd-ai-results");
   const basketEl = document.getElementById("dd-ai-basket");
+  let lastAiMatchedItems = [];
+  let handoffBarEl = null;
+  let handoffBtnEl = null;
+
+  if (basketEl && basketEl.parentElement) {
+    handoffBarEl = document.createElement("div");
+    handoffBarEl.id = "dd-ai-handoff-bar";
+    handoffBarEl.style.cssText = "margin-top:12px;display:none;justify-content:flex-end;";
+    handoffBtnEl = document.createElement("button");
+    handoffBtnEl.id = "dd-ai-handoff-btn";
+    handoffBtnEl.type = "button";
+    handoffBtnEl.style.cssText = "background:#0f766e;color:#fff;border:none;padding:10px 18px;border-radius:10px;font-size:0.88rem;font-weight:700;cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,0.08);";
+    handoffBtnEl.addEventListener("click", async () => {
+      if (!lastAiMatchedItems.length) return;
+      if (typeof basketItems !== "undefined") {
+        basketItems = lastAiMatchedItems.map((item) => ({ ...item }));
+      }
+      if (typeof renderBasketItems === "function") renderBasketItems();
+      if (typeof switchTab === "function") switchTab("basket");
+      if (typeof runBasketOptimizer === "function") await runBasketOptimizer();
+    });
+    handoffBarEl.appendChild(handoffBtnEl);
+    basketEl.insertAdjacentElement("afterend", handoffBarEl);
+  }
+
+  function updateHandoffButton() {
+    if (!handoffBarEl || !handoffBtnEl) return;
+    const count = lastAiMatchedItems.length;
+    if (!count) {
+      handoffBarEl.style.display = "none";
+      return;
+    }
+    handoffBtnEl.textContent = currentLang === "hi"
+      ? `${count} दवा बास्केट में डालें और ऑर्डर करें →`
+      : `Load ${count} Medicine${count > 1 ? "s" : ""} into Basket & Order →`;
+    handoffBarEl.style.display = "flex";
+  }
 
   if (!runBtn) return;
 
@@ -644,6 +681,8 @@
   function clearResults() {
     stopSpeaking();
     lastMatchData = null;
+    lastAiMatchedItems = [];
+    if (handoffBarEl) handoffBarEl.style.display = "none";
     if (ttsBarEl) ttsBarEl.style.display = "none";
     if (replyEl) {
       replyEl.innerHTML = "";
@@ -809,6 +848,7 @@
     if (clearBtn) clearBtn.textContent = t.clear;
     disclaimerEl.textContent = t.disclaimer;
     stopSpeaking();
+    updateHandoffButton();
     langEnBtn.style.background = lang === "en" ? "#0f766e" : "transparent";
     langEnBtn.style.color = lang === "en" ? "#fff" : "#334155";
     langHiBtn.style.background = lang === "hi" ? "#0f766e" : "transparent";
@@ -957,6 +997,16 @@
         const bestPrice = top.best_price != null ? `&#8377;${Number(top.best_price).toFixed(2)}` : "N/A";
         const mrp = d.list_price_mrp != null ? `&#8377;${Number(d.list_price_mrp).toFixed(2)}` : "N/A";
         const bestPharm = top.pharmacy_quotes?.[0]?.pharmacy_name || "Verified Partner";
+        if (d.id) {
+          lastAiMatchedItems.push({
+            drug_id: String(d.id),
+            brand_name: d.brand_name,
+            strength: d.strength || "",
+            release_type: d.release_type || "",
+            mrp: Number(d.list_price_mrp || 0),
+            quantity: Number(qty || 1)
+          });
+        }
         return `<div style="padding:12px;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:8px;background:#f8fafc;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center;">
           <div>
             <div style="font-size:0.8rem;color:#64748b;">Input: ${esc(q)} &bull; Qty ${qty}</div>
@@ -967,6 +1017,7 @@
         </div>`;
       }).join("");
       resultsEl.style.display = "block";
+      updateHandoffButton();
 
       const bs = data.basket_summary;
       if (bs && bs.matched_item_count > 0) {
@@ -1211,7 +1262,7 @@
         return;
       }
       document.getElementById('rx-preview-name').textContent = file.name;
-      document.getElementById('rx-preview-size').textContent = `${(file.size / 1024).toFixed(1)} KB ? ${file.type || 'image'}`;
+      document.getElementById('rx-preview-size').textContent = `${(file.size / 1024).toFixed(1)} KB · ${file.type || 'image'}`;
       const reader = new FileReader();
       reader.onload = ev => {
         document.getElementById('rx-preview-img').src = ev.target.result;
