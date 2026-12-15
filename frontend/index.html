@@ -224,7 +224,38 @@
           <summary class="cursor-pointer font-semibold text-slate-700">View Raw Extracted OCR Text</summary>
           <pre id="ocr-raw-transcript" class="mt-2 whitespace-pre-wrap font-mono text-slate-600"></pre>
         </details>
-        <div id="ocr-items-list" class="space-y-2.5"></div>
+        <div id="ocr-ai-assist-box" class="hidden p-4 rounded-xl border border-teal-200 bg-teal-50/60 space-y-3">
+  <div class="flex flex-wrap justify-between items-center gap-2">
+    <div>
+      <h4 class="text-sm font-bold text-teal-900">AI Prescription Cleanup &amp; Live Quotes</h4>
+      <p class="text-xs text-slate-600">Filters doctor headers, fixes OCR typos, and extracts strip quantities automatically.</p>
+    </div>
+    <span id="ocr-ai-badge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-200 text-slate-700">Analyzing...</span>
+  </div>
+
+  <div class="space-y-1.5">
+    <label for="ocr-ai-edit-text" class="block text-xs font-medium text-slate-600">Editable OCR Text (tweak any misread word &amp; re-match):</label>
+    <div class="flex flex-col sm:flex-row gap-2">
+      <textarea id="ocr-ai-edit-text" rows="2" class="flex-1 px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white text-slate-800"></textarea>
+      <button type="button" id="ocr-ai-rematch-btn" onclick="runOcrAiAssist(document.getElementById('ocr-ai-edit-text').value)"
+        class="px-3 py-2 bg-slate-800 text-white text-xs font-semibold rounded-lg hover:bg-slate-900 self-start sm:self-stretch">
+        Re-Match with AI
+      </button>
+    </div>
+  </div>
+
+  <div id="ocr-ai-status" class="text-xs text-slate-600"></div>
+  <div id="ocr-ai-matches" class="space-y-2"></div>
+  <div id="ocr-ai-basket-bar" class="hidden pt-2 border-t border-teal-200 flex flex-wrap justify-between items-center gap-3">
+    <div id="ocr-ai-totals" class="text-xs text-slate-800"></div>
+    <button type="button" onclick="loadOcrAiMatchesToBasket()"
+      class="px-3.5 py-2 bg-teal-700 text-white text-xs font-bold rounded-lg hover:bg-teal-800 shadow-sm">
+      Load AI Matches into Basket Optimizer &rarr;
+    </button>
+  </div>
+</div>
+
+<div id="ocr-items-list" class="space-y-2.5"></div>
 
         <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
           <button id="confirm-rx-btn" onclick="confirmParsedPrescription()" class="px-4 py-2 bg-emerald-600 text-white text-sm font-semibold rounded-lg hover:bg-emerald-700">
@@ -1280,6 +1311,127 @@
           ` : ''}
         </div>
       `).join('');
+      runOcrAiAssist(data.raw_ocr_text || rawText);
+    }
+
+    let lastOcrAiMatchedItems = [];
+
+    async function runOcrAiAssist(rawInput) {
+      const box = document.getElementById('ocr-ai-assist-box');
+      const badge = document.getElementById('ocr-ai-badge');
+      const editEl = document.getElementById('ocr-ai-edit-text');
+      const statusEl = document.getElementById('ocr-ai-status');
+      const matchesEl = document.getElementById('ocr-ai-matches');
+      const basketBar = document.getElementById('ocr-ai-basket-bar');
+      const totalsEl = document.getElementById('ocr-ai-totals');
+      const rematchBtn = document.getElementById('ocr-ai-rematch-btn');
+
+      const text = (rawInput || '').trim();
+      if (!box) return;
+      box.classList.remove('hidden');
+      if (editEl && editEl.value.trim() !== text) {
+        editEl.value = text;
+      }
+      lastOcrAiMatchedItems = [];
+      basketBar.classList.add('hidden');
+      matchesEl.innerHTML = '';
+
+      if (text.length < 2) {
+        badge.textContent = 'No Text';
+        statusEl.textContent = 'No readable OCR text found. Type or paste medicine lines above and click Re-Match with AI.';
+        return;
+      }
+
+      if (rematchBtn) rematchBtn.disabled = true;
+      badge.textContent = 'Matching...';
+      badge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-200 text-slate-700';
+      statusEl.textContent = 'Cleaning OCR text and checking live pharmacy quotes...';
+
+      try {
+        const res = await fetch('/api/v1/ai/match-items', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, limit_per_item: 2, language: 'en' })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const aiData = await res.json();
+
+        badge.textContent = aiData.ai_used ? 'Gemini AI Active' : 'Local Typo-Matcher';
+        badge.className = aiData.ai_used
+          ? 'text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800'
+          : 'text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800';
+        statusEl.textContent = '';
+
+        const items = Array.isArray(aiData.items) ? aiData.items : [];
+        if (!items.length) {
+          statusEl.textContent = 'AI could not extract medicine names from this scan. Edit the text above and click Re-Match with AI.';
+          return;
+        }
+
+        matchesEl.innerHTML = items.map((entry) => {
+          const q = entry.extracted?.medicine_query || '';
+          const qty = Number(entry.extracted?.quantity || 1);
+          const top = entry.matches?.[0];
+          if (!top || !top.drug) {
+            return `<div class="p-2.5 rounded-lg border border-amber-200 bg-amber-50 text-xs text-amber-900">
+              <strong>${q}</strong> (Qty ${qty}) &mdash; No catalog match found
+            </div>`;
+          }
+          const d = top.drug;
+          const pct = Math.round((top.match_score || 0) * 100);
+          const bestPrice = top.best_price != null ? `₹${Number(top.best_price).toFixed(2)}` : 'N/A';
+          const mrp = d.list_price_mrp != null ? `₹${Number(d.list_price_mrp).toFixed(2)}` : 'N/A';
+          const bestPharm = top.pharmacy_quotes?.[0]?.pharmacy_name || 'Verified Partner';
+
+          lastOcrAiMatchedItems.push({
+            drug_id: String(d.id),
+            brand_name: d.brand_name,
+            strength: d.strength || '',
+            release_type: d.release_type || '',
+            mrp: Number(d.list_price_mrp || 0),
+            quantity: qty
+          });
+
+          return `<div class="p-2.5 rounded-lg border border-slate-200 bg-white flex flex-wrap justify-between items-center gap-2 text-xs">
+            <div>
+              <div class="text-[11px] text-slate-400 font-mono">OCR token: "${q}" &bull; Qty ${qty}</div>
+              <div class="font-bold text-slate-900">${d.brand_name} <span class="font-normal text-slate-600">(${d.salt_name || ''} &middot; ${d.strength || ''} ${d.release_type || ''})</span></div>
+              <div class="text-teal-700 font-medium">Best quote: ${bestPrice}/pack at ${bestPharm} (MRP ${mrp})</div>
+            </div>
+            <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">${pct}% match</span>
+          </div>`;
+        }).join('');
+
+        const bs = aiData.basket_summary;
+        if (lastOcrAiMatchedItems.length > 0 && bs) {
+          const single = bs.best_single_pharmacy;
+          const split = bs.best_split_basket;
+          const showSplit = lastOcrAiMatchedItems.length >= 2 && split && Number(bs.split_savings_vs_single || 0) > 0;
+          let summaryParts = [`<strong>MRP Total:</strong> ₹${Number(bs.mrp_total || 0).toFixed(2)}`];
+          if (single) {
+            summaryParts.push(`<strong>Best Single Store:</strong> ₹${Number(single.total_price).toFixed(2)} (${single.pharmacy_name})`);
+          }
+          if (showSplit) {
+            summaryParts.push(`<strong>Split Basket (${split.pharmacy_count} stores):</strong> ₹${Number(split.total_price).toFixed(2)}`);
+          }
+          totalsEl.innerHTML = summaryParts.join(' &nbsp;&bull;&nbsp; ');
+          basketBar.classList.remove('hidden');
+        }
+      } catch (err) {
+        badge.textContent = 'AI Error';
+        badge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-100 text-rose-800';
+        statusEl.textContent = `Could not run AI cleanup: ${err.message}`;
+      } finally {
+        if (rematchBtn) rematchBtn.disabled = false;
+      }
+    }
+
+    async function loadOcrAiMatchesToBasket() {
+      if (!lastOcrAiMatchedItems.length) return;
+      basketItems = lastOcrAiMatchedItems.map(item => ({ ...item }));
+      renderBasketItems();
+      switchTab('basket');
+      await runBasketOptimizer();
     }
 
     async function confirmParsedPrescription() {
