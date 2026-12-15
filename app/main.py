@@ -1121,3 +1121,266 @@ async def health_check():
 @app.get("/", include_in_schema=False)
 async def serve_frontend():
     return FileResponse(FRONTEND_FILE)
+
+
+# =========================================================
+# PHASE 3 AI/ML GROUNDED MATCHING + PRICING & BASKET SUMMARY
+# =========================================================
+from pydantic import BaseModel as _BaseModel, Field as _Field
+from app.ai_assistant import (
+    ExtractedMedicine,
+    is_gemini_configured,
+    parse_prescription_text,
+    score_medicine_match,
+)
+
+
+class AiMatchRequest(_BaseModel):
+    text: str = _Field(..., min_length=2, max_length=4000)
+    limit_per_item: int = _Field(default=3, ge=1, le=10)
+    lat: float | None = _Field(default=None)
+    lng: float | None = _Field(default=None)
+    radius_km: float = _Field(default=15.0, gt=0, le=100)
+
+
+def _fallback_extract_lines(raw_text: str) -> list[ExtractedMedicine]:
+    chunks = []
+    for line in raw_text.replace(",", "\n").splitlines():
+        cleaned = " ".join(line.strip().lstrip("-*0123456789. ").split())
+        if len(cleaned) >= 2:
+            chunks.append(ExtractedMedicine(medicine_query=cleaned, strength=None, quantity=1))
+    return chunks[:10]
+
+
+@app.post("/api/v1/ai/match-items")
+async def ai_match_items(payload: AiMatchRequest):
+    ai_used = False
+    fallback_used = False
+    summary = ""
+
+    if is_gemini_configured():
+        try:
+            parsed = await parse_prescription_text(payload.text)
+            extracted = parsed.items or _fallback_extract_lines(payload.text)
+            summary = parsed.summary
+            ai_used = True
+        except Exception as exc:
+            extracted = _fallback_extract_lines(payload.text)
+            fallback_used = True
+            summary = f"Fallback parser used ({exc})"
+    else:
+        extracted = _fallback_extract_lines(payload.text)
+        fallback_used = True
+        summary = "GEMINI_API_KEY not set; used local text splitter."
+
+    catalog_sql = """
+        SELECT
+            dm.id,
+            dm.brand_name,
+            s.canonical_name AS salt_name,
+            dm.manufacturer,
+            dm.dosage_form,
+            dm.strength,
+            dm.release_type,
+            dm.pack_size,
+            dm.unit_type,
+            dm.list_price_mrp,
+            dm.is_generic
+        FROM drugs_master dm
+        JOIN salts s ON s.id = dm.salt_id;
+    """
+
+    async with pool.connection() as conn:
+        catalog_rows = await (await conn.execute(catalog_sql)).fetchall()
+
+        matched_items = []
+        matched_drug_ids = set()
+
+        for item in extracted:
+            scored = []
+            for row in catalog_rows:
+                r = dict(row)
+                score = score_medicine_match(
+                    item.medicine_query,
+                    str(r.get("brand_name") or ""),
+                    str(r.get("salt_name") or ""),
+                )
+                if score >= 0.35:
+                    scored.append((score, r))
+
+            scored.sort(key=lambda pair: pair[0], reverse=True)
+            top = scored[: payload.limit_per_item]
+            for _, r in top:
+                matched_drug_ids.add(r["id"])
+
+            matched_items.append((item, top))
+
+        quotes_by_drug: dict[str, list[dict]] = {}
+        if matched_drug_ids:
+            geo_filter = ""
+            params: dict = {"drug_ids": list(matched_drug_ids)}
+            if payload.lat is not None and payload.lng is not None:
+                geo_filter = """
+                    AND ST_DWithin(
+                        p.location,
+                        ST_SetSRID(ST_MakePoint(%(lng)s, %(lat)s), 4326)::geography,
+                        %(radius_m)s
+                    )
+                """
+                params["lat"] = payload.lat
+                params["lng"] = payload.lng
+                params["radius_m"] = payload.radius_km * 1000.0
+
+            quotes_sql = f"""
+                SELECT
+                    dm.id AS drug_id,
+                    dm.list_price_mrp,
+                    p.id AS pharmacy_id,
+                    p.name AS pharmacy_name,
+                    p.phone AS pharmacy_phone,
+                    p.address_line AS pharmacy_address,
+                    ROUND(
+                        COALESCE(
+                            pp.net_price,
+                            dm.list_price_mrp * (1.0 - COALESCE(p.base_discount_pct, 0) / 100.0)
+                        )::numeric,
+                        2
+                    ) AS effective_price,
+                    COALESCE(pp.stock_status, 'IN_STOCK') AS stock_status,
+                    COALESCE(pp.data_source, 'PARTNER_DISCOUNT') AS data_source
+                FROM pharmacies p
+                CROSS JOIN drugs_master dm
+                LEFT JOIN pharmacy_prices pp
+                    ON pp.pharmacy_id = p.id
+                   AND pp.drug_id = dm.id
+                WHERE
+                    dm.id = ANY(%(drug_ids)s::uuid[])
+                    AND p.is_verified = TRUE
+                    AND COALESCE(pp.stock_status, 'UNKNOWN') <> 'OUT_OF_STOCK'
+                    AND (p.is_partner = TRUE OR pp.id IS NOT NULL)
+                    {geo_filter}
+                ORDER BY dm.id, effective_price ASC;
+            """
+            quote_rows = await (await conn.execute(quotes_sql, params)).fetchall()
+            for qr in quote_rows:
+                d_id = str(qr["drug_id"])
+                mrp = float(qr["list_price_mrp"])
+                price = float(qr["effective_price"])
+                savings = round(max(0.0, mrp - price), 2)
+                savings_pct = round((savings / mrp * 100.0), 1) if mrp > 0 else 0.0
+                quotes_by_drug.setdefault(d_id, []).append({
+                    "pharmacy_id": str(qr["pharmacy_id"]),
+                    "pharmacy_name": qr["pharmacy_name"],
+                    "pharmacy_phone": qr["pharmacy_phone"],
+                    "pharmacy_address": qr["pharmacy_address"],
+                    "net_price": price,
+                    "mrp": mrp,
+                    "savings_amount": savings,
+                    "savings_pct": savings_pct,
+                    "stock_status": qr["stock_status"],
+                    "data_source": qr["data_source"],
+                })
+
+    results = []
+    primary_selections = []
+
+    for item, top in matched_items:
+        formatted_matches = []
+        for score, r in top:
+            d_id = str(r["id"])
+            quotes = quotes_by_drug.get(d_id, [])
+            formatted_matches.append({
+                "match_score": score,
+                "drug": r,
+                "best_price": quotes[0]["net_price"] if quotes else None,
+                "pharmacy_quotes": quotes[:3],
+            })
+
+        if formatted_matches:
+            primary_selections.append((item, formatted_matches[0]))
+
+        results.append({
+            "extracted": item.model_dump(),
+            "matches": formatted_matches,
+        })
+
+    # Deterministic basket summary across primary matched items
+    mrp_total = 0.0
+    split_total = 0.0
+    split_items = []
+    split_pharmacies = set()
+    pharmacy_coverage: dict[str, dict] = {}
+
+    for item, primary in primary_selections:
+        drug = primary["drug"]
+        d_id = str(drug["id"])
+        qty = item.quantity
+        mrp_total += float(drug["list_price_mrp"]) * qty
+        quotes = quotes_by_drug.get(d_id, [])
+
+        if quotes:
+            cheapest = quotes[0]
+            line_total = round(cheapest["net_price"] * qty, 2)
+            split_total += line_total
+            split_pharmacies.add(cheapest["pharmacy_id"])
+            split_items.append({
+                "drug_id": d_id,
+                "brand_name": drug["brand_name"],
+                "quantity": qty,
+                "pharmacy_id": cheapest["pharmacy_id"],
+                "pharmacy_name": cheapest["pharmacy_name"],
+                "unit_pack_price": cheapest["net_price"],
+                "line_total": line_total,
+            })
+
+            for q in quotes:
+                pid = q["pharmacy_id"]
+                entry = pharmacy_coverage.setdefault(
+                    pid,
+                    {
+                        "pharmacy_id": pid,
+                        "pharmacy_name": q["pharmacy_name"],
+                        "covered_count": 0,
+                        "total_price": 0.0,
+                    },
+                )
+                entry["covered_count"] += 1
+                entry["total_price"] = round(entry["total_price"] + q["net_price"] * qty, 2)
+
+    full_single_options = [
+        p for p in pharmacy_coverage.values()
+        if p["covered_count"] == len(primary_selections) and len(primary_selections) > 0
+    ]
+    full_single_options.sort(key=lambda p: p["total_price"])
+    best_single = full_single_options[0] if full_single_options else None
+
+    mrp_total = round(mrp_total, 2)
+    split_total = round(split_total, 2)
+
+    if best_single:
+        best_single["savings_vs_mrp"] = round(max(0.0, mrp_total - best_single["total_price"]), 2)
+
+    basket_summary = {
+        "matched_item_count": len(primary_selections),
+        "mrp_total": mrp_total,
+        "best_single_pharmacy": best_single,
+        "best_split_basket": {
+            "total_price": split_total,
+            "savings_vs_mrp": round(max(0.0, mrp_total - split_total), 2),
+            "pharmacy_count": len(split_pharmacies),
+            "items": split_items,
+        } if split_items else None,
+        "split_savings_vs_single": (
+            round(max(0.0, best_single["total_price"] - split_total), 2)
+            if best_single and len(primary_selections) >= 2
+            else 0.0
+        ),
+    }
+
+    return {
+        "ai_used": ai_used,
+        "fallback_used": fallback_used,
+        "summary": summary,
+        "items": results,
+        "basket_summary": basket_summary,
+    }
