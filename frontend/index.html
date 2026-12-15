@@ -59,27 +59,35 @@
     <!-- ==================== 1. PATIENT FINDER ==================== -->
     <section id="view-patient" class="space-y-6">
 <!-- AI Quick-Match Section (Phase 5) -->
-<section id="dd-ai-quick-match" style="max-width:1100px;margin:24px auto;padding:20px;border:1px solid #cbd5e1;border-radius:14px;background:#ffffff;box-shadow:0 4px 16px rgba(15,23,42,0.06);font-family:system-ui,-apple-system,sans-serif;color:#0f172a;">
+<section id="dd-ai-quick-match" style="max-width:1100px;margin:0 auto 20px;padding:20px;border:1px solid #cbd5e1;border-radius:14px;background:#ffffff;box-shadow:0 4px 16px rgba(15,23,42,0.06);font-family:system-ui,-apple-system,sans-serif;color:#0f172a;">
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
     <div>
-      <h2 style="margin:0;font-size:1.25rem;color:#0f766e;">AI Quick-Match &amp; Price Estimator</h2>
-      <p style="margin:4px 0 0;font-size:0.9rem;color:#475569;">Paste a messy medicine list or OCR text (e.g., <code>D0lo 650, Augmentn 625, Pan 40</code>) to match catalog SKUs and live pharmacy prices.</p>
+      <h2 id="dd-ai-title" style="margin:0;font-size:1.25rem;color:#0f766e;">AI Voice &amp; Quick-Match Assistant</h2>
+      <p id="dd-ai-subtitle" style="margin:4px 0 0;font-size:0.9rem;color:#475569;">Speak or paste medicine names (English, Hindi, or Hinglish) to compare live pharmacy prices.</p>
     </div>
-    <span id="dd-ai-mode-badge" style="font-size:0.78rem;font-weight:600;padding:4px 10px;border-radius:999px;background:#f1f5f9;color:#334155;">Ready</span>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <div style="display:inline-flex;border:1px solid #cbd5e1;border-radius:999px;overflow:hidden;background:#f8fafc;">
+        <button id="dd-lang-en" type="button" style="border:none;padding:5px 12px;font-size:0.8rem;font-weight:600;cursor:pointer;background:#0f766e;color:#fff;">English</button>
+        <button id="dd-lang-hi" type="button" style="border:none;padding:5px 12px;font-size:0.8rem;font-weight:600;cursor:pointer;background:transparent;color:#334155;">?????</button>
+      </div>
+      <span id="dd-ai-mode-badge" style="font-size:0.78rem;font-weight:600;padding:4px 10px;border-radius:999px;background:#f1f5f9;color:#334155;">Ready</span>
+    </div>
   </div>
 
-  <textarea id="dd-ai-input" rows="3" placeholder="D0lo 650&#10;Augmentn 625&#10;Pan 40" style="width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd5e1;border-radius:10px;font-size:0.95rem;resize:vertical;margin-bottom:12px;"></textarea>
+  <textarea id="dd-ai-input" rows="3" placeholder="D0lo 650, Augmentn 625, Pan 40 ? or click Speak" style="width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd5e1;border-radius:10px;font-size:0.95rem;resize:vertical;margin-bottom:12px;"></textarea>
 
   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+    <button id="dd-ai-speak-btn" type="button" style="background:#0369a1;color:#fff;border:none;padding:10px 16px;border-radius:8px;font-weight:600;cursor:pointer;">?? Speak</button>
     <button id="dd-ai-run-btn" type="button" style="background:#0f766e;color:#fff;border:none;padding:10px 18px;border-radius:8px;font-weight:600;cursor:pointer;">Match Medicines</button>
     <button id="dd-ai-sample-btn" type="button" style="background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;padding:10px 14px;border-radius:8px;font-weight:500;cursor:pointer;">Try Sample List</button>
     <span id="dd-ai-status" style="font-size:0.88rem;color:#475569;"></span>
   </div>
 
-  <div id="dd-ai-results" style="margin-top:16px;display:none;"></div>
+  <div id="dd-ai-reply" style="margin-top:14px;display:none;"></div>
+  <div id="dd-ai-results" style="margin-top:14px;display:none;"></div>
   <div id="dd-ai-basket" style="margin-top:14px;display:none;"></div>
 
-  <p style="margin:14px 0 0;font-size:0.78rem;color:#64748b;">Note: AI assists text extraction and typo matching only. Final prices and stock come directly from verified pharmacy records; confirm prescription medicines with a licensed pharmacist.</p>
+  <p id="dd-ai-disclaimer" style="margin:14px 0 0;font-size:0.78rem;color:#64748b;">Note: AI helps with voice/text matching only. We do not diagnose or prescribe; confirm medicines with a licensed pharmacist.</p>
 </section>
 
       <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
@@ -476,30 +484,117 @@
 (() => {
   const inputEl = document.getElementById("dd-ai-input");
   const runBtn = document.getElementById("dd-ai-run-btn");
+  const speakBtn = document.getElementById("dd-ai-speak-btn");
   const sampleBtn = document.getElementById("dd-ai-sample-btn");
+  const langEnBtn = document.getElementById("dd-lang-en");
+  const langHiBtn = document.getElementById("dd-lang-hi");
+  const titleEl = document.getElementById("dd-ai-title");
+  const subtitleEl = document.getElementById("dd-ai-subtitle");
+  const disclaimerEl = document.getElementById("dd-ai-disclaimer");
   const statusEl = document.getElementById("dd-ai-status");
   const badgeEl = document.getElementById("dd-ai-mode-badge");
+  const replyEl = document.getElementById("dd-ai-reply");
   const resultsEl = document.getElementById("dd-ai-results");
   const basketEl = document.getElementById("dd-ai-basket");
 
   if (!runBtn) return;
 
+  let currentLang = "en";
+  const I18N = {
+    en: {
+      title: "AI Voice & Quick-Match Assistant",
+      subtitle: "Speak or paste medicine names (English, Hindi, or Hinglish) to compare live pharmacy prices.",
+      placeholder: "D0lo 650, Augmentn 625, Pan 40 ? or click Speak",
+      speak: "?? Speak",
+      listening: "?? Listening...",
+      run: "Match Medicines",
+      sample: "Try Sample List",
+      sampleText: "Need 2 strips of D0lo 650 and 1 Pan 40",
+      matching: "Matching against DawaDekho catalog...",
+      disclaimer: "Note: AI helps with voice/text matching only. We do not diagnose or prescribe; confirm medicines with a licensed pharmacist."
+    },
+    hi: {
+      title: "AI ????? ?? ??? ??? ?????",
+      subtitle: "??? ?? ??? ????? ?? ????? (????? ?? ??????? ???) ?? ??????? ????????? ?? ??? ??????",
+      placeholder: "??????: ?? ????? ???? 650 ?? ?? ??? 40 ? ?? '?????' ?????",
+      speak: "?? ?????",
+      listening: "?? ??? ??? ???...",
+      run: "??? ?? ??? ?????",
+      sample: "?????? ?????",
+      sampleText: "???? ?? ????? ???? 650 ?? ?? ??? 40 ?????",
+      matching: "??????? ?????? ??? ???? ?? ??? ??...",
+      disclaimer: "???: AI ???? ?????/??????? ????? ??? ??? ???? ??? ?? ??? ???? ?????; ????? ???????????? ?? ?????? ?? ?????? ?????"
+    }
+  };
+
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+  function applyLang(lang) {
+    currentLang = lang;
+    const t = I18N[lang];
+    titleEl.textContent = t.title;
+    subtitleEl.textContent = t.subtitle;
+    inputEl.placeholder = t.placeholder;
+    speakBtn.textContent = t.speak;
+    runBtn.textContent = t.run;
+    sampleBtn.textContent = t.sample;
+    disclaimerEl.textContent = t.disclaimer;
+    langEnBtn.style.background = lang === "en" ? "#0f766e" : "transparent";
+    langEnBtn.style.color = lang === "en" ? "#fff" : "#334155";
+    langHiBtn.style.background = lang === "hi" ? "#0f766e" : "transparent";
+    langHiBtn.style.color = lang === "hi" ? "#fff" : "#334155";
+  }
+
+  langEnBtn.addEventListener("click", () => applyLang("en"));
+  langHiBtn.addEventListener("click", () => applyLang("hi"));
+
   sampleBtn.addEventListener("click", () => {
-    inputEl.value = "D0lo 650\nAugmentn 625\nPan 40";
+    inputEl.value = I18N[currentLang].sampleText;
     inputEl.focus();
   });
 
-  runBtn.addEventListener("click", async () => {
+  // Web Speech API Voice Input
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    speakBtn.disabled = true;
+    speakBtn.title = "Voice input requires Chrome or Edge";
+    speakBtn.style.opacity = "0.5";
+  } else {
+    speakBtn.addEventListener("click", () => {
+      const rec = new SpeechRecognition();
+      rec.lang = currentLang === "hi" ? "hi-IN" : "en-IN";
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      speakBtn.textContent = I18N[currentLang].listening;
+      speakBtn.disabled = true;
+      rec.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript || "";
+        if (transcript) {
+          inputEl.value = transcript;
+          runMatch();
+        }
+      };
+      rec.onerror = (e) => {
+        statusEl.textContent = `Voice error: ${e.error}`;
+      };
+      rec.onend = () => {
+        speakBtn.textContent = I18N[currentLang].speak;
+        speakBtn.disabled = false;
+      };
+      rec.start();
+    });
+  }
+
+  async function runMatch() {
     const text = inputEl.value.trim();
     if (text.length < 2) {
-      statusEl.textContent = "Enter at least one medicine name.";
+      statusEl.textContent = currentLang === "hi" ? "????? ?? ?? ?? ?? ??? ?? ????? ??????" : "Enter at least one medicine or query.";
       return;
     }
 
     runBtn.disabled = true;
-    statusEl.textContent = "Matching against DawaDekho catalog...";
+    statusEl.textContent = I18N[currentLang].matching;
+    replyEl.style.display = "none";
     resultsEl.style.display = "none";
     basketEl.style.display = "none";
 
@@ -507,7 +602,7 @@
       const res = await fetch("/api/v1/ai/match-items", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, limit_per_item: 2 })
+        body: JSON.stringify({ text, limit_per_item: 2, language: currentLang })
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
@@ -515,11 +610,35 @@
       badgeEl.textContent = data.ai_used ? "Gemini AI Active" : "Local Typo-Matcher";
       badgeEl.style.background = data.ai_used ? "#ccfbf1" : "#e2e8f0";
       badgeEl.style.color = data.ai_used ? "#115e59" : "#334155";
-      statusEl.textContent = data.summary || "Match complete.";
+      statusEl.textContent = "";
+
+      if (data.reply_in_user_language) {
+        const isSym = data.intent === "symptom_query";
+        replyEl.innerHTML = `<div style="padding:12px 14px;border-radius:10px;border:1px solid ${isSym ? "#fcd34d" : "#99f6e4"};background:${isSym ? "#fffbeb" : "#f0fdfa"};color:#0f172a;font-size:0.92rem;">
+          ${esc(data.reply_in_user_language)}
+        </div>`;
+        replyEl.style.display = "block";
+      }
+
+      if (data.intent === "symptom_query") {
+        const stores = Array.isArray(data.nearby_pharmacies) ? data.nearby_pharmacies : [];
+        if (stores.length) {
+          resultsEl.innerHTML = `<div style="font-weight:700;margin-bottom:8px;color:#0f766e;">${currentLang === "hi" ? "??????? ???????? ?????????:" : "Verified Pharmacies You Can Consult:"}</div>` +
+            stores.map((s) => `<div style="padding:12px;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:8px;background:#f8fafc;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center;">
+              <div>
+                <div style="font-weight:700;color:#0f172a;">${esc(s.pharmacy_name)}</div>
+                <div style="font-size:0.84rem;color:#475569;">${esc(s.pharmacy_address || "")}</div>
+              </div>
+              ${s.pharmacy_phone ? `<a href="tel:${esc(s.pharmacy_phone)}" style="background:#0f766e;color:#fff;text-decoration:none;padding:6px 12px;border-radius:8px;font-size:0.84rem;font-weight:600;">?? ${esc(s.pharmacy_phone)}</a>` : ""}
+            </div>`).join("");
+          resultsEl.style.display = "block";
+        }
+        return;
+      }
 
       const items = Array.isArray(data.items) ? data.items : [];
       if (!items.length) {
-        resultsEl.innerHTML = `<div style="padding:12px;border-radius:8px;background:#f8fafc;color:#475569;">No medicines extracted. Try one medicine per line.</div>`;
+        resultsEl.innerHTML = `<div style="padding:12px;border-radius:8px;background:#f8fafc;color:#475569;">No medicines matched.</div>`;
         resultsEl.style.display = "block";
         return;
       }
@@ -577,7 +696,9 @@
     } finally {
       runBtn.disabled = false;
     }
-  });
+  }
+
+  runBtn.addEventListener("click", runMatch);
 })();
 </script>
 

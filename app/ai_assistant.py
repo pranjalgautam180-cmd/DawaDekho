@@ -1,20 +1,29 @@
 from difflib import SequenceMatcher
 import os
 import re
+from typing import Literal
 from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
 
 
 class ExtractedMedicine(BaseModel):
-    medicine_query: str = Field(description="Brand name or active salt mentioned")
+    medicine_query: str = Field(description="Brand name or active salt in standard English spelling")
     strength: str | None = Field(default=None, description="Dosage strength such as 650mg or 40mg")
     quantity: int = Field(default=1, ge=1, le=200, description="Requested quantity or strip count")
 
 
 class PrescriptionExtraction(BaseModel):
+    intent: Literal["medicine_list", "symptom_query"] = Field(
+        default="medicine_list",
+        description="Use medicine_list if medicines/brands/salts are named; use symptom_query if only symptoms are described.",
+    )
     items: list[ExtractedMedicine] = Field(default_factory=list)
-    summary: str = Field(default="", description="Short non-clinical summary of extracted medicines")
+    summary: str = Field(default="", description="Short non-clinical summary")
+    reply_in_user_language: str = Field(
+        default="",
+        description="Short helpful response in Hindi (Devanagari) if language is hi, otherwise English.",
+    )
 
 
 def is_gemini_configured() -> bool:
@@ -26,7 +35,6 @@ def _normalize_ocr_text(text: str) -> str:
     cleaned = re.sub(r"[^a-z0-9\s]", " ", cleaned)
     tokens = []
     for tok in cleaned.split():
-        # Fix common OCR digit-for-letter swaps inside alphabetic words (e.g., D0lo -> dolo, Pan0 -> pano)
         if re.search(r"[a-z]", tok):
             tok = tok.replace("0", "o").replace("1", "l").replace("5", "s")
         tokens.append(tok)
@@ -78,19 +86,27 @@ def score_medicine_match(query: str, brand_name: str, salt_name: str) -> float:
     return round(min(1.0, base_score + prefix_bonus + substring_bonus + strength_bonus), 4)
 
 
-async def parse_prescription_text(prescription_text: str) -> PrescriptionExtraction:
+async def parse_prescription_text(prescription_text: str, language: str = "en") -> PrescriptionExtraction:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured")
 
+    lang_label = "Hindi (Devanagari script)" if language == "hi" else "English"
     client = genai.Client(api_key=api_key)
     response = await client.aio.models.generate_content(
         model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-        contents=f"Extract requested medicines, strengths, and quantities from:\n{prescription_text}",
+        contents=f"User language: {lang_label}\nUser input:\n{prescription_text}",
         config=types.GenerateContentConfig(
             system_instruction=(
-                "Extract medicine queries, strengths, and quantities from prescription or shopping text. "
-                "Do not provide medical diagnosis or dosing advice."
+                "You are a pharmacy search assistant for DawaDekho in India. "
+                "Users may type or speak in English, Hindi, or Hinglish. "
+                "1) If the user names medicines, brands, or salts (e.g. 'do patta dolo 650 aur pan 40'), "
+                "set intent='medicine_list', normalize medicine_query to standard English spelling, extract quantity and strength, "
+                "and write a 1-sentence confirmation in reply_in_user_language. "
+                "2) If the user ONLY describes symptoms (e.g. fever, headache, bukhar, sar dard, khansi) without naming medicines, "
+                "set intent='symptom_query', leave items=[], do NOT prescribe or recommend specific medicines, "
+                "and write a brief, polite reply_in_user_language advising them to consult a doctor or licensed pharmacist "
+                "and pointing them to the nearby verified pharmacies listed below."
             ),
             response_mime_type="application/json",
             response_schema=PrescriptionExtraction,

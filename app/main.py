@@ -1138,9 +1138,22 @@ from app.ai_assistant import (
 class AiMatchRequest(_BaseModel):
     text: str = _Field(..., min_length=2, max_length=4000)
     limit_per_item: int = _Field(default=3, ge=1, le=10)
+    language: str = _Field(default="en", pattern="^(en|hi)$")
     lat: float | None = _Field(default=None)
     lng: float | None = _Field(default=None)
     radius_km: float = _Field(default=15.0, gt=0, le=100)
+
+
+_SYMPTOM_HINTS = (
+    "fever", "bukhar", "headache", "sar dard", "cough", "khansi",
+    "cold", "jukam", "pain", "dard", "vomit", "ulti", "acidity",
+    "?????", "??? ????", "?????", "?????", "????",
+)
+
+
+def _looks_like_symptom_only(raw_text: str) -> bool:
+    low = raw_text.lower()
+    return any(w in low for w in _SYMPTOM_HINTS)
 
 
 def _fallback_extract_lines(raw_text: str) -> list[ExtractedMedicine]:
@@ -1156,22 +1169,73 @@ def _fallback_extract_lines(raw_text: str) -> list[ExtractedMedicine]:
 async def ai_match_items(payload: AiMatchRequest):
     ai_used = False
     fallback_used = False
+    intent = "medicine_list"
     summary = ""
+    reply_text = ""
 
     if is_gemini_configured():
         try:
-            parsed = await parse_prescription_text(payload.text)
-            extracted = parsed.items or _fallback_extract_lines(payload.text)
+            parsed = await parse_prescription_text(payload.text, language=payload.language)
+            intent = parsed.intent
+            extracted = parsed.items if intent == "medicine_list" else []
+            if intent == "medicine_list" and not extracted:
+                extracted = _fallback_extract_lines(payload.text)
             summary = parsed.summary
+            reply_text = parsed.reply_in_user_language
             ai_used = True
         except Exception as exc:
-            extracted = _fallback_extract_lines(payload.text)
             fallback_used = True
+            if _looks_like_symptom_only(payload.text):
+                intent = "symptom_query"
+                extracted = []
+            else:
+                extracted = _fallback_extract_lines(payload.text)
             summary = f"Fallback parser used ({exc})"
     else:
-        extracted = _fallback_extract_lines(payload.text)
         fallback_used = True
+        if _looks_like_symptom_only(payload.text):
+            intent = "symptom_query"
+            extracted = []
+        else:
+            extracted = _fallback_extract_lines(payload.text)
         summary = "GEMINI_API_KEY not set; used local text splitter."
+
+    if intent == "symptom_query":
+        if not reply_text:
+            reply_text = (
+                "?? ??????? ?? ???? ?? ???? ??? ???? ??????? ????? ?????? ?? ???? ?? ?? ??????? ???????? ????????? ?? ???????????? ?? ???? ????"
+                if payload.language == "hi"
+                else "We do not prescribe medicines from symptoms alone. Please consult a doctor or speak with a pharmacist at one of the verified pharmacies below."
+            )
+        nearby_sql = """
+            SELECT id, name, phone, address_line, is_partner, base_discount_pct
+            FROM pharmacies
+            WHERE is_verified = TRUE
+            ORDER BY is_partner DESC, name ASC
+            LIMIT 5;
+        """
+        async with pool.connection() as conn:
+            prows = await (await conn.execute(nearby_sql)).fetchall()
+        nearby = [
+            {
+                "pharmacy_id": str(r["id"]),
+                "pharmacy_name": r["name"],
+                "pharmacy_phone": r["phone"],
+                "pharmacy_address": r["address_line"],
+                "base_discount_pct": float(r["base_discount_pct"] or 0),
+            }
+            for r in prows
+        ]
+        return {
+            "intent": "symptom_query",
+            "ai_used": ai_used,
+            "fallback_used": fallback_used,
+            "summary": summary,
+            "reply_in_user_language": reply_text,
+            "items": [],
+            "basket_summary": None,
+            "nearby_pharmacies": nearby,
+        }
 
     catalog_sql = """
         SELECT
@@ -1304,7 +1368,6 @@ async def ai_match_items(payload: AiMatchRequest):
             "matches": formatted_matches,
         })
 
-    # Deterministic basket summary across primary matched items
     mrp_total = 0.0
     split_total = 0.0
     split_items = []
@@ -1378,9 +1441,12 @@ async def ai_match_items(payload: AiMatchRequest):
     }
 
     return {
+        "intent": "medicine_list",
         "ai_used": ai_used,
         "fallback_used": fallback_used,
         "summary": summary,
+        "reply_in_user_language": reply_text,
         "items": results,
         "basket_summary": basket_summary,
+        "nearby_pharmacies": [],
     }
