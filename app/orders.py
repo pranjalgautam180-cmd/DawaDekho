@@ -253,6 +253,44 @@ async def create_order(request: Request, payload: OrderCreateRequest):
     )
 
 
+def _normalize_indian_mobile(raw: str) -> str:
+    digits = re.sub(r"[\s\-()]+", "", (raw or "").strip())
+    if digits.startswith("+91"):
+        digits = digits[3:]
+    elif digits.startswith("91") and len(digits) == 12:
+        digits = digits[2:]
+    elif digits.startswith("0") and len(digits) == 11:
+        digits = digits[1:]
+    if not INDIAN_MOBILE_RE.match(digits):
+        raise HTTPException(
+            status_code=400,
+            detail="Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.",
+        )
+    return digits
+
+
+@router.get("/api/v1/orders/by-phone/{phone}", response_model=list[OrderResponse])
+async def get_recent_orders_by_phone(request: Request, phone: str):
+    """Returns up to 3 most recent orders for a 10-digit mobile number for guest 1-tap reorder."""
+    digits = _normalize_indian_mobile(phone)
+    async with request.app.state.pool.connection() as conn:
+        rows = await (
+            await conn.execute(
+                """
+                SELECT o.*, p.name AS pharmacy_name, p.phone AS pharmacy_phone
+                FROM orders o
+                JOIN pharmacies p ON p.id = o.pharmacy_id
+                WHERE o.patient_phone = %(phone)s
+                ORDER BY o.created_at DESC
+                LIMIT 3;
+                """,
+                {"phone": digits},
+            )
+        ).fetchall()
+        results = [OrderResponse(**r, items=await _fetch_order_items(conn, r["id"])) for r in rows]
+    return results
+
+
 @router.get("/api/v1/orders/{order_code}", response_model=OrderResponse)
 async def get_order_status(request: Request, order_code: str):
     """Public order tracker by ORD-XXXXXX code."""
