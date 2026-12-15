@@ -55,9 +55,11 @@ async def lifespan(app: FastAPI):
     global pool
     pool = AsyncConnectionPool(
         conninfo=DATABASE_URL,
-        min_size=2,
+        min_size=1,
         max_size=10,
-        kwargs={"row_factory": dict_row},
+        max_idle=240,
+        check=AsyncConnectionPool.check_connection,
+        kwargs={"row_factory": dict_row, "prepare_threshold": None},
         open=False,
     )
     await pool.open()
@@ -75,7 +77,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:8000", "http://localhost:8000"],
+    allow_origins=[o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:8000,http://localhost:8000,https://dawadekho.onrender.com").split(",") if o.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
