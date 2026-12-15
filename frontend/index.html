@@ -58,6 +58,30 @@
 
     <!-- ==================== 1. PATIENT FINDER ==================== -->
     <section id="view-patient" class="space-y-6">
+<!-- AI Quick-Match Section (Phase 5) -->
+<section id="dd-ai-quick-match" style="max-width:1100px;margin:24px auto;padding:20px;border:1px solid #cbd5e1;border-radius:14px;background:#ffffff;box-shadow:0 4px 16px rgba(15,23,42,0.06);font-family:system-ui,-apple-system,sans-serif;color:#0f172a;">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+    <div>
+      <h2 style="margin:0;font-size:1.25rem;color:#0f766e;">AI Quick-Match &amp; Price Estimator</h2>
+      <p style="margin:4px 0 0;font-size:0.9rem;color:#475569;">Paste a messy medicine list or OCR text (e.g., <code>D0lo 650, Augmentn 625, Pan 40</code>) to match catalog SKUs and live pharmacy prices.</p>
+    </div>
+    <span id="dd-ai-mode-badge" style="font-size:0.78rem;font-weight:600;padding:4px 10px;border-radius:999px;background:#f1f5f9;color:#334155;">Ready</span>
+  </div>
+
+  <textarea id="dd-ai-input" rows="3" placeholder="D0lo 650&#10;Augmentn 625&#10;Pan 40" style="width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd5e1;border-radius:10px;font-size:0.95rem;resize:vertical;margin-bottom:12px;"></textarea>
+
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+    <button id="dd-ai-run-btn" type="button" style="background:#0f766e;color:#fff;border:none;padding:10px 18px;border-radius:8px;font-weight:600;cursor:pointer;">Match Medicines</button>
+    <button id="dd-ai-sample-btn" type="button" style="background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;padding:10px 14px;border-radius:8px;font-weight:500;cursor:pointer;">Try Sample List</button>
+    <span id="dd-ai-status" style="font-size:0.88rem;color:#475569;"></span>
+  </div>
+
+  <div id="dd-ai-results" style="margin-top:16px;display:none;"></div>
+  <div id="dd-ai-basket" style="margin-top:14px;display:none;"></div>
+
+  <p style="margin:14px 0 0;font-size:0.78rem;color:#64748b;">Note: AI assists text extraction and typo matching only. Final prices and stock come directly from verified pharmacy records; confirm prescription medicines with a licensed pharmacist.</p>
+</section>
+
       <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
         <div>
           <label class="block text-sm font-semibold text-slate-700 mb-1">
@@ -446,29 +470,7 @@
       </div>
     </section>
   
-<!-- AI Quick-Match Section (Phase 5) -->
-<section id="dd-ai-quick-match" style="max-width:1100px;margin:24px auto;padding:20px;border:1px solid #cbd5e1;border-radius:14px;background:#ffffff;box-shadow:0 4px 16px rgba(15,23,42,0.06);font-family:system-ui,-apple-system,sans-serif;color:#0f172a;">
-  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
-    <div>
-      <h2 style="margin:0;font-size:1.25rem;color:#0f766e;">AI Quick-Match &amp; Price Estimator</h2>
-      <p style="margin:4px 0 0;font-size:0.9rem;color:#475569;">Paste a messy medicine list or OCR text (e.g., <code>D0lo 650, Augmentn 625, Pan 40</code>) to match catalog SKUs and live pharmacy prices.</p>
-    </div>
-    <span id="dd-ai-mode-badge" style="font-size:0.78rem;font-weight:600;padding:4px 10px;border-radius:999px;background:#f1f5f9;color:#334155;">Ready</span>
-  </div>
 
-  <textarea id="dd-ai-input" rows="3" placeholder="D0lo 650&#10;Augmentn 625&#10;Pan 40" style="width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd5e1;border-radius:10px;font-size:0.95rem;resize:vertical;margin-bottom:12px;"></textarea>
-
-  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-    <button id="dd-ai-run-btn" type="button" style="background:#0f766e;color:#fff;border:none;padding:10px 18px;border-radius:8px;font-weight:600;cursor:pointer;">Match Medicines</button>
-    <button id="dd-ai-sample-btn" type="button" style="background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;padding:10px 14px;border-radius:8px;font-weight:500;cursor:pointer;">Try Sample List</button>
-    <span id="dd-ai-status" style="font-size:0.88rem;color:#475569;"></span>
-  </div>
-
-  <div id="dd-ai-results" style="margin-top:16px;display:none;"></div>
-  <div id="dd-ai-basket" style="margin-top:14px;display:none;"></div>
-
-  <p style="margin:14px 0 0;font-size:0.78rem;color:#64748b;">Note: AI assists text extraction and typo matching only. Final prices and stock come directly from verified pharmacy records; confirm prescription medicines with a licensed pharmacist.</p>
-</section>
 
 <script>
 (() => {
@@ -485,9 +487,7 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   sampleBtn.addEventListener("click", () => {
-    inputEl.value = "D0lo 650
-Augmentn 625
-Pan 40";
+    inputEl.value = "D0lo 650\nAugmentn 625\nPan 40";
     inputEl.focus();
   });
 
