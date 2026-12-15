@@ -1140,9 +1140,10 @@ class AiMatchRequest(_BaseModel):
     text: str = _Field(..., min_length=2, max_length=4000)
     limit_per_item: int = _Field(default=3, ge=1, le=10)
     language: str = _Field(default="en", pattern="^(en|hi)$")
-    lat: float | None = _Field(default=None)
-    lng: float | None = _Field(default=None)
+    lat: float | None = _Field(default=None, ge=-90, le=90)
+    lng: float | None = _Field(default=None, ge=-180, le=180)
     radius_km: float = _Field(default=15.0, gt=0, le=100)
+    sort_by: Literal["price", "distance"] = _Field(default="price")
 
 
 _SYMPTOM_HINTS = (
@@ -1284,6 +1285,8 @@ async def ai_match_items(payload: AiMatchRequest):
         if matched_drug_ids:
             geo_filter = ""
             params: dict = {"drug_ids": list(matched_drug_ids)}
+            distance_expr = "NULL::numeric AS distance_km"
+            order_expr = "net_price ASC"
             if payload.lat is not None and payload.lng is not None:
                 geo_filter = """
                     AND ST_DWithin(
@@ -1292,6 +1295,19 @@ async def ai_match_items(payload: AiMatchRequest):
                         %(radius_m)s
                     )
                 """
+                distance_expr = """
+                    ROUND(
+                        ST_Distance(
+                            p.location,
+                            ST_SetSRID(ST_MakePoint(%(lng)s, %(lat)s), 4326)::geography
+                        )::numeric / 1000.0, 2
+                    ) AS distance_km
+                """
+                order_expr = (
+                    "distance_km ASC NULLS LAST, net_price ASC"
+                    if payload.sort_by == "distance"
+                    else "net_price ASC, distance_km ASC NULLS LAST"
+                )
                 params["lat"] = payload.lat
                 params["lng"] = payload.lng
                 params["radius_m"] = payload.radius_km * 1000.0
@@ -1304,6 +1320,9 @@ async def ai_match_items(payload: AiMatchRequest):
                     p.name AS pharmacy_name,
                     p.phone AS pharmacy_phone,
                     p.address_line AS pharmacy_address,
+                    ST_Y(p.location::geometry) AS lat,
+                    ST_X(p.location::geometry) AS lng,
+                    {distance_expr},
                     ROUND(
                         COALESCE(
                             pp.net_price,
@@ -1343,6 +1362,9 @@ async def ai_match_items(payload: AiMatchRequest):
                     "savings_amount": savings,
                     "savings_pct": savings_pct,
                     "stock_status": qr["stock_status"],
+                    "distance_km": float(qr["distance_km"]) if qr.get("distance_km") is not None else None,
+                    "lat": float(qr["lat"]) if qr.get("lat") is not None else None,
+                    "lng": float(qr["lng"]) if qr.get("lng") is not None else None,
                     "data_source": qr["data_source"],
                 })
 

@@ -137,7 +137,21 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2 border-t border-slate-100 text-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="gps-locate-btn" type="button" onclick="useMyGpsLocation()"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 font-semibold">
+              <span>&#128205; Use My GPS</span>
+            </button>
+            <button type="button" onclick="setDemoLocation(26.8530, 81.0000, 'Gomti Nagar, Lucknow')"
+              class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">
+              Lucknow Hub Preset
+            </button>
+          </div>
+          <span id="gps-status-label" class="text-slate-500 font-medium">Showing distances from Gomti Nagar, Lucknow (26.8530, 81.0000)</span>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-sm">
           <div>
             <label class="block text-xs text-slate-500 mb-1">Latitude</label>
             <input id="lat" type="number" step="0.0001" value="26.8530" class="w-full px-2.5 py-1.5 border border-slate-300 rounded-md" />
@@ -969,6 +983,12 @@
     });
   }
 
+  window.ddRefreshAiMatch = function() {
+    if (inputEl && inputEl.value.trim().length >= 2 && resultsEl && resultsEl.style.display !== "none") {
+      runMatch();
+    }
+  };
+
   // Auto-clear previous results immediately when the user deletes all text
   inputEl.addEventListener("input", () => {
     if (!inputEl.value.trim()) {
@@ -1034,10 +1054,22 @@
     statusEl.textContent = I18N[currentLang].matching;
 
     try {
+      const latVal = parseFloat(document.getElementById("lat")?.value || "26.8530");
+      const lngVal = parseFloat(document.getElementById("lng")?.value || "81.0000");
+      const radVal = parseFloat(document.getElementById("radius")?.value || "5");
+      const sortVal = document.getElementById("sort-by")?.value || "price";
       const res = await fetch("/api/v1/ai/match-items", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, limit_per_item: 2, language: currentLang })
+        body: JSON.stringify({
+          text,
+          limit_per_item: 3,
+          language: currentLang,
+          lat: Number.isFinite(latVal) ? latVal : null,
+          lng: Number.isFinite(lngVal) ? lngVal : null,
+          radius_km: Number.isFinite(radVal) ? radVal : 5,
+          sort_by: sortVal
+        })
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
@@ -1094,7 +1126,9 @@
         const pct = Math.round((top.match_score || 0) * 100);
         const bestPrice = top.best_price != null ? `&#8377;${Number(top.best_price).toFixed(2)}` : "N/A";
         const mrp = d.list_price_mrp != null ? `&#8377;${Number(d.list_price_mrp).toFixed(2)}` : "N/A";
-        const bestPharm = top.pharmacy_quotes?.[0]?.pharmacy_name || "Verified Partner";
+        const topQuote = top.pharmacy_quotes?.[0] || {};
+        const distBadge = topQuote.distance_km != null ? ` · ${Number(topQuote.distance_km).toFixed(2)} km away` : "";
+        const bestPharm = (topQuote.pharmacy_name || "Verified Partner") + distBadge;
         const itemIdx = d.id ? lastAiMatchedItems.length : -1;
         if (d.id) {
           lastAiMatchedItems.push({
@@ -1263,7 +1297,48 @@
       return `<span class="text-xs font-medium px-2 py-0.5 rounded-full ${cls}">${text}</span> ${staleTag}`;
     }
 
+    function setDemoLocation(lat, lng, label) {
+      const latEl = document.getElementById('lat');
+      const lngEl = document.getElementById('lng');
+      const statusEl = document.getElementById('gps-status-label');
+      if (latEl) latEl.value = Number(lat).toFixed(4);
+      if (lngEl) lngEl.value = Number(lng).toFixed(4);
+      if (statusEl) {
+        statusEl.textContent = `Active location: ${label} (${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)})`;
+      }
+      refreshComparison();
+      if (typeof window.ddRefreshAiMatch === 'function') window.ddRefreshAiMatch();
+      if (typeof basketItems !== 'undefined' && basketItems.length && typeof runBasketOptimizer === 'function') {
+        runBasketOptimizer();
+      }
+    }
+
+    function useMyGpsLocation() {
+      const btn = document.getElementById('gps-locate-btn');
+      const statusEl = document.getElementById('gps-status-label');
+      if (!('geolocation' in navigator)) {
+        if (statusEl) statusEl.textContent = 'Geolocation is not supported in this browser.';
+        return;
+      }
+      if (btn) btn.disabled = true;
+      if (statusEl) statusEl.textContent = 'Requesting GPS coordinates...';
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (btn) btn.disabled = false;
+          setDemoLocation(pos.coords.latitude, pos.coords.longitude, 'Your Live GPS');
+        },
+        (err) => {
+          if (btn) btn.disabled = false;
+          if (statusEl) {
+            statusEl.textContent = `GPS unavailable (${err.message}) — keeping ${document.getElementById('lat').value}, ${document.getElementById('lng').value}`;
+          }
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+      );
+    }
+
     async function refreshComparison() {
+      if (typeof window.ddRefreshAiMatch === 'function') window.ddRefreshAiMatch();
       if (!selectedDrugId) return;
       const lat = document.getElementById('lat').value;
       const lng = document.getElementById('lng').value;
