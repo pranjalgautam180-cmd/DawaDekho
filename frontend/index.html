@@ -68,7 +68,7 @@
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
       <div style="display:inline-flex;border:1px solid #cbd5e1;border-radius:999px;overflow:hidden;background:#f8fafc;">
         <button id="dd-lang-en" type="button" style="border:none;padding:5px 12px;font-size:0.8rem;font-weight:600;cursor:pointer;background:#0f766e;color:#fff;">English</button>
-        <button id="dd-lang-hi" type="button" style="border:none;padding:5px 12px;font-size:0.8rem;font-weight:600;cursor:pointer;background:transparent;color:#334155;">?????</button>
+        <button id="dd-lang-hi" type="button" style="border:none;padding:5px 12px;font-size:0.8rem;font-weight:600;cursor:pointer;background:transparent;color:#334155;">हिंदी</button>
       </div>
       <span id="dd-ai-mode-badge" style="font-size:0.78rem;font-weight:600;padding:4px 10px;border-radius:999px;background:#f1f5f9;color:#334155;">Ready</span>
     </div>
@@ -77,7 +77,7 @@
   <textarea id="dd-ai-input" rows="3" placeholder="D0lo 650, Augmentn 625, Pan 40 ? or click Speak" style="width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd5e1;border-radius:10px;font-size:0.95rem;resize:vertical;margin-bottom:12px;"></textarea>
 
   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-    <button id="dd-ai-speak-btn" type="button" style="background:#0369a1;color:#fff;border:none;padding:10px 16px;border-radius:8px;font-weight:600;cursor:pointer;">?? Speak</button>
+    <button id="dd-ai-speak-btn" type="button" style="background:#0369a1;color:#fff;border:none;padding:10px 16px;border-radius:8px;font-weight:600;cursor:pointer;">🎤 Speak</button>
     <button id="dd-ai-run-btn" type="button" style="background:#0f766e;color:#fff;border:none;padding:10px 18px;border-radius:8px;font-weight:600;cursor:pointer;">Match Medicines</button>
     <button id="dd-ai-sample-btn" type="button" style="background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;padding:10px 14px;border-radius:8px;font-weight:500;cursor:pointer;">Try Sample List</button>
     <span id="dd-ai-status" style="font-size:0.88rem;color:#475569;"></span>
@@ -504,9 +504,9 @@
     en: {
       title: "AI Voice & Quick-Match Assistant",
       subtitle: "Speak or paste medicine names (English, Hindi, or Hinglish) to compare live pharmacy prices.",
-      placeholder: "D0lo 650, Augmentn 625, Pan 40 ? or click Speak",
-      speak: "?? Speak",
-      listening: "?? Listening...",
+      placeholder: "D0lo 650, Augmentn 625, Pan 40 — or click Speak",
+      speak: "🎤 Speak",
+      listening: "🔴 Listening...",
       run: "Match Medicines",
       sample: "Try Sample List",
       sampleText: "Need 2 strips of D0lo 650 and 1 Pan 40",
@@ -514,16 +514,16 @@
       disclaimer: "Note: AI helps with voice/text matching only. We do not diagnose or prescribe; confirm medicines with a licensed pharmacist."
     },
     hi: {
-      title: "AI ????? ?? ??? ??? ?????",
-      subtitle: "??? ?? ??? ????? ?? ????? (????? ?? ??????? ???) ?? ??????? ????????? ?? ??? ??????",
-      placeholder: "??????: ?? ????? ???? 650 ?? ?? ??? 40 ? ?? '?????' ?????",
-      speak: "?? ?????",
-      listening: "?? ??? ??? ???...",
-      run: "??? ?? ??? ?????",
-      sample: "?????? ?????",
-      sampleText: "???? ?? ????? ???? 650 ?? ?? ??? 40 ?????",
-      matching: "??????? ?????? ??? ???? ?? ??? ??...",
-      disclaimer: "???: AI ???? ?????/??????? ????? ??? ??? ???? ??? ?? ??? ???? ?????; ????? ???????????? ?? ?????? ?? ?????? ?????"
+      title: "AI आवाज़ और दवा खोज सहायक",
+      subtitle: "दवा का नाम बोलें या लिखें (हिंदी या इंग्लिश में) और नज़दीकी फ़ार्मेसी के दाम देखें।",
+      placeholder: "उदाहरण: दो पत्ता डोलो 650 और एक पैन 40 — या 'बोलें' दबाएँ",
+      speak: "🎤 बोलें",
+      listening: "🔴 सुन रहे हैं...",
+      run: "दवा और दाम खोजें",
+      sample: "उदाहरण देखें",
+      sampleText: "मुझे दो पत्ता डोलो 650 और एक पैन 40 चाहिए",
+      matching: "दवादेखो कैटलॉग में खोजा जा रहा है...",
+      disclaimer: "नोट: AI केवल आवाज़/टेक्स्ट मिलान में मदद करता है। हम दवा नहीं लिखते; कृपया फ़ार्मासिस्ट या डॉक्टर से पुष्टि करें।"
     }
   };
 
@@ -623,13 +623,13 @@
       if (data.intent === "symptom_query") {
         const stores = Array.isArray(data.nearby_pharmacies) ? data.nearby_pharmacies : [];
         if (stores.length) {
-          resultsEl.innerHTML = `<div style="font-weight:700;margin-bottom:8px;color:#0f766e;">${currentLang === "hi" ? "??????? ???????? ?????????:" : "Verified Pharmacies You Can Consult:"}</div>` +
+          resultsEl.innerHTML = `<div style="font-weight:700;margin-bottom:8px;color:#0f766e;">${currentLang === "hi" ? "नज़दीकी सत्यापित फ़ार्मेसी:" : "Verified Pharmacies You Can Consult:"}</div>` +
             stores.map((s) => `<div style="padding:12px;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:8px;background:#f8fafc;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center;">
               <div>
                 <div style="font-weight:700;color:#0f172a;">${esc(s.pharmacy_name)}</div>
                 <div style="font-size:0.84rem;color:#475569;">${esc(s.pharmacy_address || "")}</div>
               </div>
-              ${s.pharmacy_phone ? `<a href="tel:${esc(s.pharmacy_phone)}" style="background:#0f766e;color:#fff;text-decoration:none;padding:6px 12px;border-radius:8px;font-size:0.84rem;font-weight:600;">?? ${esc(s.pharmacy_phone)}</a>` : ""}
+              ${s.pharmacy_phone ? `<a href="tel:${esc(s.pharmacy_phone)}" style="background:#0f766e;color:#fff;text-decoration:none;padding:6px 12px;border-radius:8px;font-size:0.84rem;font-weight:600;">📞 ${esc(s.pharmacy_phone)}</a>` : ""}
             </div>`).join("");
           resultsEl.style.display = "block";
         }
