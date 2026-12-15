@@ -79,7 +79,7 @@ def _run_tesseract_ocr(file_bytes: bytes, tesseract_cmd: str) -> str:
 
 async def _run_gemini_vision_ocr(file_bytes: bytes, mime_type: str, api_key: str) -> str:
     """Calls Gemini Vision REST API to transcribe printed or handwritten prescriptions."""
-    model = os.getenv("GEMINI_OCR_MODEL", "gemini-2.5-flash")
+    model = os.getenv("GEMINI_OCR_MODEL", "gemini-3.5-flash-lite")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = {
         "contents": [
