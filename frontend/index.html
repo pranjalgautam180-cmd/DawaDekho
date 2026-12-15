@@ -574,6 +574,80 @@
     handoffBarEl.style.display = "flex";
   }
 
+  window.toggleAiSaltAlts = async function(idx) {
+    const drawer = document.getElementById(`dd-ai-alts-${idx}`);
+    const item = lastAiMatchedItems[idx];
+    if (!drawer || !item) return;
+    if (drawer.style.display === "block") {
+      drawer.style.display = "none";
+      return;
+    }
+    drawer.style.display = "block";
+    drawer.innerHTML = `<div style="font-size:0.78rem;color:#475569;">${currentLang === "hi" ? "समान सॉल्ट वाली सस्ती दवाइयाँ खोज रहे हैं..." : "Checking same-salt equivalents..."}</div>`;
+    try {
+      const res = await fetch(`/api/v1/drugs/${encodeURIComponent(item.drug_id)}/alternatives`);
+      const alts = res.ok ? await res.json() : [];
+      if (!Array.isArray(alts) || !alts.length) {
+        drawer.innerHTML = `<div style="font-size:0.78rem;color:#64748b;">${currentLang === "hi" ? "इस सॉल्ट के लिए कोई अन्य विकल्प उपलब्ध नहीं है।" : "No other same-salt brands found in the catalog."}</div>`;
+        return;
+      }
+      const note = currentLang === "hi"
+        ? "समान सक्रिय तत्व और ताकत — बदलने से पहले फ़ार्मासिस्ट से पुष्टि करें।"
+        : "Same active salt & strength — confirm with pharmacist before switching.";
+      const rows = alts.map((a) => {
+        const altMrp = Number(a.list_price_mrp || 0);
+        const savePct = item.mrp > 0 && altMrp < item.mrp
+          ? Math.round(((item.mrp - altMrp) / item.mrp) * 100)
+          : 0;
+        const badge = a.is_generic
+          ? `<span style="font-size:0.68rem;font-weight:700;padding:1px 6px;border-radius:999px;background:#e0f2fe;color:#0369a1;margin-left:5px;">Generic</span>`
+          : "";
+        const savePill = savePct > 0
+          ? `<span style="font-size:0.7rem;font-weight:700;color:#15803d;margin-left:6px;">Save ~${savePct}%</span>`
+          : "";
+        const safeBrand = String(a.brand_name || "").replace(/'/g, "\'");
+        const safeStr = String(a.strength || "").replace(/'/g, "\'");
+        const safeRel = String(a.release_type || "").replace(/'/g, "\'");
+        const swapLabel = currentLang === "hi" ? "यह चुनें" : "Swap";
+        return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;margin-top:6px;font-size:0.8rem;">
+          <div>
+            <div style="font-weight:700;color:#0f172a;">${esc(a.brand_name)}${badge}${savePill}</div>
+            <div style="font-size:0.74rem;color:#475569;">${esc(a.manufacturer || "")} &bull; MRP &#8377;${altMrp.toFixed(2)} (&#8377;${Number(a.mrp_per_unit || 0).toFixed(2)}/${esc(a.unit_type || "unit")})</div>
+          </div>
+          <button type="button" onclick="window.swapAiSaltAlt(${idx}, '${a.id}', '${safeBrand}', '${safeStr}', '${safeRel}', ${altMrp})"
+            style="background:#0f766e;color:#fff;border:none;padding:5px 11px;border-radius:7px;font-size:0.75rem;font-weight:700;cursor:pointer;">
+            ${swapLabel}
+          </button>
+        </div>`;
+      }).join("");
+      drawer.innerHTML = `<div style="font-size:0.73rem;color:#92400e;background:#fef3c7;padding:5px 8px;border-radius:6px;">${note}</div>${rows}`;
+    } catch (err) {
+      drawer.innerHTML = `<div style="font-size:0.78rem;color:#b91c1c;">Could not load alternatives: ${esc(err.message)}</div>`;
+    }
+  };
+
+  window.swapAiSaltAlt = function(idx, newId, newBrand, newStrength, newRelease, newMrp) {
+    const item = lastAiMatchedItems[idx];
+    if (!item) return;
+    item.drug_id = String(newId);
+    item.brand_name = newBrand;
+    item.strength = newStrength;
+    item.release_type = newRelease;
+    item.mrp = Number(newMrp || 0);
+
+    const titleEl = document.getElementById(`dd-ai-card-title-${idx}`);
+    const quoteEl = document.getElementById(`dd-ai-card-quote-${idx}`);
+    const drawer = document.getElementById(`dd-ai-alts-${idx}`);
+    if (titleEl) {
+      titleEl.innerHTML = `${esc(newBrand)} <span style="font-weight:500;color:#475569;">(${esc(item.salt_name)})</span> <span style="font-size:0.7rem;font-weight:700;padding:2px 7px;border-radius:999px;background:#fef3c7;color:#92400e;margin-left:4px;">Swapped (Same Salt)</span>`;
+    }
+    if (quoteEl) {
+      quoteEl.innerHTML = `Selected alternative &bull; MRP &#8377;${Number(newMrp || 0).toFixed(2)} &bull; Click Load into Basket below for live pharmacy quotes`;
+    }
+    if (drawer) drawer.style.display = "none";
+    updateHandoffButton();
+  };
+
   if (!runBtn) return;
 
   let currentLang = "en";
@@ -997,23 +1071,35 @@
         const bestPrice = top.best_price != null ? `&#8377;${Number(top.best_price).toFixed(2)}` : "N/A";
         const mrp = d.list_price_mrp != null ? `&#8377;${Number(d.list_price_mrp).toFixed(2)}` : "N/A";
         const bestPharm = top.pharmacy_quotes?.[0]?.pharmacy_name || "Verified Partner";
+        const itemIdx = d.id ? lastAiMatchedItems.length : -1;
         if (d.id) {
           lastAiMatchedItems.push({
             drug_id: String(d.id),
             brand_name: d.brand_name,
+            salt_name: d.salt_name || "",
             strength: d.strength || "",
             release_type: d.release_type || "",
             mrp: Number(d.list_price_mrp || 0),
             quantity: Number(qty || 1)
           });
         }
-        return `<div style="padding:12px;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:8px;background:#f8fafc;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center;">
-          <div>
-            <div style="font-size:0.8rem;color:#64748b;">Input: ${esc(q)} &bull; Qty ${qty}</div>
-            <div style="font-weight:700;font-size:1rem;color:#0f172a;">${esc(d.brand_name)} <span style="font-weight:500;color:#475569;">(${esc(d.salt_name || "")})</span></div>
-            <div style="font-size:0.82rem;color:#0f766e;">Best quote: ${bestPrice} at ${esc(bestPharm)} (MRP ${mrp})</div>
+        const genBadge = d.is_generic
+          ? `<span style="font-size:0.7rem;font-weight:700;padding:2px 7px;border-radius:999px;background:#e0f2fe;color:#0369a1;margin-left:6px;">Generic</span>`
+          : "";
+        const altBtnLabel = currentLang === "hi" ? "समान सॉल्ट विकल्प देखें" : "Cheaper Same-Salt Alternatives";
+        return `<div style="padding:12px;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:8px;background:#f8fafc;">
+          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center;">
+            <div>
+              <div style="font-size:0.8rem;color:#64748b;">Input: ${esc(q)} &bull; Qty ${qty}</div>
+              <div id="dd-ai-card-title-${itemIdx}" style="font-weight:700;font-size:1rem;color:#0f172a;">${esc(d.brand_name)} <span style="font-weight:500;color:#475569;">(${esc(d.salt_name || "")})</span>${genBadge}</div>
+              <div id="dd-ai-card-quote-${itemIdx}" style="font-size:0.82rem;color:#0f766e;">Best quote: ${bestPrice} at ${esc(bestPharm)} (MRP ${mrp})</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              ${itemIdx >= 0 ? `<button type="button" onclick="window.toggleAiSaltAlts(${itemIdx})" style="font-size:0.75rem;font-weight:600;padding:4px 10px;border-radius:8px;border:1px solid #99f6e4;background:#f0fdfa;color:#0f766e;cursor:pointer;">${altBtnLabel}</button>` : ""}
+              <span style="font-size:0.78rem;font-weight:700;padding:4px 10px;border-radius:999px;background:#dcfce7;color:#166534;">${pct}% match</span>
+            </div>
           </div>
-          <span style="font-size:0.78rem;font-weight:700;padding:4px 10px;border-radius:999px;background:#dcfce7;color:#166534;">${pct}% match</span>
+          ${itemIdx >= 0 ? `<div id="dd-ai-alts-${itemIdx}" style="display:none;margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;"></div>` : ""}
         </div>`;
       }).join("");
       resultsEl.style.display = "block";
@@ -1490,23 +1576,38 @@
           const bestPrice = top.best_price != null ? `₹${Number(top.best_price).toFixed(2)}` : 'N/A';
           const mrp = d.list_price_mrp != null ? `₹${Number(d.list_price_mrp).toFixed(2)}` : 'N/A';
           const bestPharm = top.pharmacy_quotes?.[0]?.pharmacy_name || 'Verified Partner';
+          const ocrIdx = lastOcrAiMatchedItems.length;
 
           lastOcrAiMatchedItems.push({
             drug_id: String(d.id),
             brand_name: d.brand_name,
+            salt_name: d.salt_name || '',
             strength: d.strength || '',
             release_type: d.release_type || '',
             mrp: Number(d.list_price_mrp || 0),
             quantity: qty
           });
 
-          return `<div class="p-2.5 rounded-lg border border-slate-200 bg-white flex flex-wrap justify-between items-center gap-2 text-xs">
-            <div>
-              <div class="text-[11px] text-slate-400 font-mono">OCR token: "${q}" &bull; Qty ${qty}</div>
-              <div class="font-bold text-slate-900">${d.brand_name} <span class="font-normal text-slate-600">(${d.salt_name || ''} &middot; ${d.strength || ''} ${d.release_type || ''})</span></div>
-              <div class="text-teal-700 font-medium">Best quote: ${bestPrice}/pack at ${bestPharm} (MRP ${mrp})</div>
+          const ocrGenBadge = d.is_generic
+            ? `<span class="ml-1.5 px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[10px] font-bold">Generic</span>`
+            : '';
+
+          return `<div class="p-2.5 rounded-lg border border-slate-200 bg-white text-xs">
+            <div class="flex flex-wrap justify-between items-center gap-2">
+              <div>
+                <div class="text-[11px] text-slate-400 font-mono">OCR token: "${q}" &bull; Qty ${qty}</div>
+                <div id="ocr-ai-title-${ocrIdx}" class="font-bold text-slate-900">${d.brand_name} <span class="font-normal text-slate-600">(${d.salt_name || ''} &middot; ${d.strength || ''} ${d.release_type || ''})</span>${ocrGenBadge}</div>
+                <div id="ocr-ai-quote-${ocrIdx}" class="text-teal-700 font-medium">Best quote: ${bestPrice}/pack at ${bestPharm} (MRP ${mrp})</div>
+              </div>
+              <div class="flex items-center gap-2">
+                <button type="button" onclick="window.toggleOcrSaltAlts(${ocrIdx})"
+                  class="px-2.5 py-1 rounded-md border border-teal-200 bg-teal-50 text-teal-800 font-semibold hover:bg-teal-100">
+                  Cheaper Same-Salt Alternatives
+                </button>
+                <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">${pct}% match</span>
+              </div>
             </div>
-            <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">${pct}% match</span>
+            <div id="ocr-ai-alts-${ocrIdx}" class="hidden mt-2 pt-2 border-t border-dashed border-slate-200"></div>
           </div>`;
         }).join('');
 
@@ -1533,6 +1634,71 @@
         if (rematchBtn) rematchBtn.disabled = false;
       }
     }
+
+    window.toggleOcrSaltAlts = async function(idx) {
+      const drawer = document.getElementById(`ocr-ai-alts-${idx}`);
+      const item = lastOcrAiMatchedItems[idx];
+      if (!drawer || !item) return;
+      if (!drawer.classList.contains('hidden')) {
+        drawer.classList.add('hidden');
+        return;
+      }
+      drawer.classList.remove('hidden');
+      drawer.innerHTML = `<div class="text-slate-500">Checking same-salt equivalents...</div>`;
+      try {
+        const res = await fetch(`/api/v1/drugs/${encodeURIComponent(item.drug_id)}/alternatives`);
+        const alts = res.ok ? await res.json() : [];
+        if (!Array.isArray(alts) || !alts.length) {
+          drawer.innerHTML = `<div class="text-slate-500">No other same-salt brands found in the catalog.</div>`;
+          return;
+        }
+        const rows = alts.map(a => {
+          const altMrp = Number(a.list_price_mrp || 0);
+          const savePct = item.mrp > 0 && altMrp < item.mrp
+            ? Math.round(((item.mrp - altMrp) / item.mrp) * 100)
+            : 0;
+          const badge = a.is_generic ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 text-[10px] font-bold">Generic</span>` : '';
+          const saveTag = savePct > 0 ? `<span class="ml-1.5 text-emerald-700 font-bold">Save ~${savePct}%</span>` : '';
+          const safeBrand = String(a.brand_name || '').replace(/'/g, "\'");
+          const safeStr = String(a.strength || '').replace(/'/g, "\'");
+          const safeRel = String(a.release_type || '').replace(/'/g, "\'");
+          return `<div class="mt-1.5 p-2 rounded border border-slate-200 bg-slate-50 flex justify-between items-center gap-2">
+            <div>
+              <div class="font-bold text-slate-900">${a.brand_name}${badge}${saveTag}</div>
+              <div class="text-[11px] text-slate-500">${a.manufacturer || ''} &bull; MRP ₹${altMrp.toFixed(2)} (₹${Number(a.mrp_per_unit || 0).toFixed(2)}/${a.unit_type || 'unit'})</div>
+            </div>
+            <button type="button" onclick="window.swapOcrSaltAlt(${idx}, '${a.id}', '${safeBrand}', '${safeStr}', '${safeRel}', ${altMrp})"
+              class="px-2.5 py-1 rounded bg-teal-700 text-white font-semibold hover:bg-teal-800">
+              Swap
+            </button>
+          </div>`;
+        }).join('');
+        drawer.innerHTML = `<div class="px-2 py-1 rounded bg-amber-50 text-amber-900 text-[11px]">Same active salt &amp; strength &mdash; confirm with pharmacist before switching.</div>${rows}`;
+      } catch (err) {
+        drawer.innerHTML = `<div class="text-rose-700">Error loading alternatives: ${err.message}</div>`;
+      }
+    };
+
+    window.swapOcrSaltAlt = function(idx, newId, newBrand, newStrength, newRelease, newMrp) {
+      const item = lastOcrAiMatchedItems[idx];
+      if (!item) return;
+      item.drug_id = String(newId);
+      item.brand_name = newBrand;
+      item.strength = newStrength;
+      item.release_type = newRelease;
+      item.mrp = Number(newMrp || 0);
+
+      const titleEl = document.getElementById(`ocr-ai-title-${idx}`);
+      const quoteEl = document.getElementById(`ocr-ai-quote-${idx}`);
+      const drawer = document.getElementById(`ocr-ai-alts-${idx}`);
+      if (titleEl) {
+        titleEl.innerHTML = `${newBrand} <span class="font-normal text-slate-600">(${item.salt_name} &middot; ${newStrength} ${newRelease})</span> <span class="ml-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Swapped (Same Salt)</span>`;
+      }
+      if (quoteEl) {
+        quoteEl.textContent = `Selected alternative • MRP ₹${Number(newMrp || 0).toFixed(2)} • Load into Basket below for live pharmacy quotes`;
+      }
+      if (drawer) drawer.classList.add('hidden');
+    };
 
     async function loadOcrAiMatchesToBasket() {
       if (!lastOcrAiMatchedItems.length) return;
