@@ -1129,6 +1129,7 @@ async def serve_frontend():
 from pydantic import BaseModel as _BaseModel, Field as _Field
 from app.ai_assistant import (
     ExtractedMedicine,
+    apply_dosage_strip_math,
     is_gemini_configured,
     parse_prescription_text,
     score_medicine_match,
@@ -1361,6 +1362,12 @@ async def ai_match_items(payload: AiMatchRequest):
             })
 
         if formatted_matches:
+            top_drug = formatted_matches[0]["drug"]
+            apply_dosage_strip_math(
+                item,
+                pack_size=top_drug.get("pack_size"),
+                unit_type=top_drug.get("unit_type"),
+            )
             primary_selections.append((item, formatted_matches[0]))
 
         results.append({
