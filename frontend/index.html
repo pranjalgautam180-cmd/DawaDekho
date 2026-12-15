@@ -83,6 +83,10 @@
     <span id="dd-ai-status" style="font-size:0.88rem;color:#475569;"></span>
   </div>
 
+  <div id="dd-ai-tts-bar" style="margin-top:14px;display:none;align-items:center;gap:10px;flex-wrap:wrap;">
+    <button id="dd-ai-listen-btn" type="button" style="background:#f0fdfa;color:#0f766e;border:1px solid #5eead4;padding:7px 14px;border-radius:999px;font-size:0.84rem;font-weight:700;cursor:pointer;">🔊 Listen</button>
+    <span id="dd-ai-tts-hint" style="font-size:0.8rem;color:#64748b;"></span>
+  </div>
   <div id="dd-ai-reply" style="margin-top:14px;display:none;"></div>
   <div id="dd-ai-results" style="margin-top:14px;display:none;"></div>
   <div id="dd-ai-basket" style="margin-top:14px;display:none;"></div>
@@ -494,6 +498,143 @@
   const statusEl = document.getElementById("dd-ai-status");
   const badgeEl = document.getElementById("dd-ai-mode-badge");
   const replyEl = document.getElementById("dd-ai-reply");
+  const ttsBarEl = document.getElementById("dd-ai-tts-bar");
+  const listenBtn = document.getElementById("dd-ai-listen-btn");
+  const ttsHintEl = document.getElementById("dd-ai-tts-hint");
+  let isSpeaking = false;
+  let lastMatchData = null;
+  let lastFetchedLang = "en";
+
+  function stopSpeaking() {
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    isSpeaking = false;
+    if (listenBtn) {
+      listenBtn.textContent = I18N[currentLang].listen;
+    }
+  }
+
+  function buildSpokenSummary(data, lang) {
+    if (!data) return "";
+    if (data.intent === "symptom_query") {
+      const guidance = (lang === lastFetchedLang && data.reply_in_user_language)
+        ? data.reply_in_user_language
+        : (lang === "hi"
+            ? "हम लक्षणों के आधार पर सीधे दवा नहीं सुझाते। कृपया डॉक्टर या नज़दीकी सत्यापित फ़ार्मेसी के फ़ार्मासिस्ट से सलाह लें।"
+            : "We do not prescribe medicines from symptoms alone. Please consult a doctor or speak with a pharmacist at a verified pharmacy.");
+      const stores = Array.isArray(data.nearby_pharmacies) ? data.nearby_pharmacies.slice(0, 2) : [];
+      if (!stores.length) return guidance;
+      const names = stores.map((s) => s.pharmacy_name).join(", ");
+      return lang === "hi"
+        ? `${guidance} नज़दीकी फ़ार्मेसी हैं: ${names}।`
+        : `${guidance} Nearby verified pharmacies include ${names}.`;
+    }
+
+    const items = Array.isArray(data.items) ? data.items : [];
+    const parts = [];
+    for (const entry of items) {
+      const top = entry.matches?.[0];
+      const qty = entry.extracted?.quantity || 1;
+      if (!top || !top.drug) continue;
+      const brand = top.drug.brand_name || entry.extracted?.medicine_query || "";
+      const pharm = top.pharmacy_quotes?.[0]?.pharmacy_name || "";
+      if (top.best_price != null) {
+        const price = Number(top.best_price).toFixed(2);
+        parts.push(
+          lang === "hi"
+            ? `${brand}, मात्रा ${qty}, सबसे कम दाम ${price} रुपये${pharm ? `, ${pharm} पर` : ""}।`
+            : `${brand}, quantity ${qty}, best price ${price} rupees${pharm ? ` at ${pharm}` : ""}.`
+        );
+      } else {
+        parts.push(
+          lang === "hi"
+            ? `${brand}, मात्रा ${qty}, कैटलॉग में मिल गया है।`
+            : `${brand}, quantity ${qty}, matched in catalog.`
+        );
+      }
+    }
+
+    if (!parts.length) {
+      return lang === "hi"
+        ? "कोई मिलती-जुलती दवा नहीं मिली।"
+        : "No matching medicines were found in the catalog.";
+    }
+
+    const bs = data.basket_summary;
+    if (bs && bs.best_single_pharmacy) {
+      const total = Number(bs.best_single_pharmacy.total_price).toFixed(2);
+      const pName = bs.best_single_pharmacy.pharmacy_name || "";
+      parts.push(
+        lang === "hi"
+          ? `एक ही फ़ार्मेसी ${pName} पर कुल दाम ${total} रुपये है।`
+          : `Best single pharmacy total is ${total} rupees at ${pName}.`
+      );
+      if (bs.matched_item_count >= 2 && Number(bs.split_savings_vs_single || 0) > 0) {
+        const extra = Number(bs.split_savings_vs_single).toFixed(2);
+        parts.push(
+          lang === "hi"
+            ? `अलग-अलग फ़ार्मेसी से लेने पर ${extra} रुपये की अतिरिक्त बचत होगी।`
+            : `Splitting across pharmacies saves an extra ${extra} rupees.`
+        );
+      }
+    }
+    return parts.join(" ");
+  }
+
+  function speakSummary() {
+    if (!("speechSynthesis" in window)) {
+      if (ttsHintEl) {
+        ttsHintEl.textContent = currentLang === "hi"
+          ? "इस ब्राउज़र में ऑडियो उपलब्ध नहीं है।"
+          : "Audio readout is not supported in this browser.";
+      }
+      return;
+    }
+    if (isSpeaking) {
+      stopSpeaking();
+      return;
+    }
+    const text = buildSpokenSummary(lastMatchData, currentLang);
+    if (!text) return;
+
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    const targetPrefix = currentLang === "hi" ? "hi" : "en";
+    utter.lang = currentLang === "hi" ? "hi-IN" : "en-IN";
+    utter.rate = 0.96;
+
+    const voices = window.speechSynthesis.getVoices();
+    const matchedVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(targetPrefix));
+    if (matchedVoice) {
+      utter.voice = matchedVoice;
+    }
+
+    utter.onstart = () => {
+      isSpeaking = true;
+      listenBtn.textContent = I18N[currentLang].stopListen;
+    };
+    utter.onend = () => {
+      isSpeaking = false;
+      listenBtn.textContent = I18N[currentLang].listen;
+    };
+    utter.onerror = () => {
+      isSpeaking = false;
+      listenBtn.textContent = I18N[currentLang].listen;
+    };
+
+    window.speechSynthesis.speak(utter);
+  }
+
+  if (listenBtn) {
+    if (!("speechSynthesis" in window)) {
+      listenBtn.disabled = true;
+      listenBtn.style.opacity = "0.5";
+    } else {
+      listenBtn.addEventListener("click", speakSummary);
+    }
+  }
+  window.addEventListener("beforeunload", stopSpeaking);
   const resultsEl = document.getElementById("dd-ai-results");
   const basketEl = document.getElementById("dd-ai-basket");
 
@@ -511,6 +652,8 @@
       sample: "Try Sample List",
       sampleText: "Need 2 strips of D0lo 650 and 1 Pan 40",
       matching: "Matching against DawaDekho catalog...",
+      listen: "🔊 Listen",
+      stopListen: "⏹ Stop",
       disclaimer: "Note: AI helps with voice/text matching only. We do not diagnose or prescribe; confirm medicines with a licensed pharmacist."
     },
     hi: {
@@ -523,6 +666,8 @@
       sample: "उदाहरण देखें",
       sampleText: "मुझे दो पत्ता डोलो 650 और एक पैन 40 चाहिए",
       matching: "दवादेखो कैटलॉग में खोजा जा रहा है...",
+      listen: "🔊 सुनें",
+      stopListen: "⏹ रोकें",
       disclaimer: "नोट: AI केवल आवाज़/टेक्स्ट मिलान में मदद करता है। हम दवा नहीं लिखते; कृपया फ़ार्मासिस्ट या डॉक्टर से पुष्टि करें।"
     }
   };
@@ -539,6 +684,7 @@
     runBtn.textContent = t.run;
     sampleBtn.textContent = t.sample;
     disclaimerEl.textContent = t.disclaimer;
+    stopSpeaking();
     langEnBtn.style.background = lang === "en" ? "#0f766e" : "transparent";
     langEnBtn.style.color = lang === "en" ? "#fff" : "#334155";
     langHiBtn.style.background = lang === "hi" ? "#0f766e" : "transparent";
@@ -594,6 +740,8 @@
 
     runBtn.disabled = true;
     statusEl.textContent = I18N[currentLang].matching;
+    stopSpeaking();
+    if (ttsBarEl) ttsBarEl.style.display = "none";
     replyEl.style.display = "none";
     resultsEl.style.display = "none";
     basketEl.style.display = "none";
@@ -606,6 +754,9 @@
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      lastMatchData = data;
+      lastFetchedLang = currentLang;
+      if (ttsBarEl) ttsBarEl.style.display = "flex";
 
       badgeEl.textContent = data.ai_used ? "Gemini AI Active" : "Local Typo-Matcher";
       badgeEl.style.background = data.ai_used ? "#ccfbf1" : "#e2e8f0";
