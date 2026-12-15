@@ -1,3 +1,4 @@
+import psycopg
 import os
 import re
 import secrets
@@ -51,6 +52,24 @@ pool: AsyncConnectionPool | None = None
 
 
 @asynccontextmanager
+async def _ensure_cloud_schema() -> None:
+    if not DATABASE_URL:
+        return
+    async with await psycopg.AsyncConnection.connect(DATABASE_URL, autocommit=True) as conn:
+        cur = await conn.execute("SELECT to_regclass('public.drugs_master');")
+        row = await cur.fetchone()
+        exists = (row[0] if isinstance(row, tuple) else row.get("to_regclass")) if row else None
+        if exists:
+            return
+        await conn.execute("CREATE EXTENSION IF NOT EXISTS postgis;")
+        await conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm;")
+        root = Path(__file__).resolve().parent.parent
+        for rel_path in ["db/init.sql", "db/phase2.sql", "db/phase3.sql", "db/phase4.sql", "db/orders.sql"]:
+            sql_file = root / rel_path
+            if sql_file.exists():
+                await conn.execute(sql_file.read_text(encoding="utf-8"))
+
+
 async def lifespan(app: FastAPI):
     global pool
     pool = AsyncConnectionPool(
@@ -65,6 +84,7 @@ async def lifespan(app: FastAPI):
     await pool.open()
     app.state.pool = pool
     await seed_demo_users(pool)
+    await _ensure_cloud_schema()
     yield
     await pool.close()
 
