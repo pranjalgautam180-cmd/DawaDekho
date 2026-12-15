@@ -1087,3 +1087,8 @@ async def optimize_multi_drug_basket(payload: BasketOptimizeRequest):
         all_single_stores=all_single_stores,
         split_plan=split_plan,
     )
+
+
+@app.get("/health")
+async def health_check():
+    return {"status": "ok", "service": "DawaDekho"}
