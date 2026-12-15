@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RxPrice — Phase 3 Multi-Drug Basket Optimizer & Price Transparency</title>
+  <title>DawaDekho ? Hyperlocal Medicine Price Discovery</title>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -11,7 +11,7 @@
     <div class="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2">
       <div>
         <h1 class="text-lg font-bold text-teal-700 tracking-tight">
-          RxPrice MVP <span class="text-xs font-semibold bg-teal-100 text-teal-800 px-2 py-0.5 rounded-full ml-1">Phase 4</span>
+          DawaDekho <span class="text-xs font-semibold bg-teal-100 text-teal-800 px-2 py-0.5 rounded-full ml-1">Phase 4</span>
         </h1>
         <p class="text-xs text-slate-500">Hyperlocal Prices · OCR Matching · 24h Price Locks · Basket Optimizer</p>
       </div>
@@ -871,6 +871,7 @@
       const box = document.getElementById('basket-items-container');
       if (!basketItems.length) {
         box.innerHTML = `<div class="p-4 border border-dashed border-slate-300 rounded-lg text-center text-xs text-slate-500">Your basket is empty. Add medicines above, confirm an Rx in <strong>Scan Rx (OCR)</strong>, or click <strong>Load Sample 3-Drug Chronic Rx</strong>.</div>`;
+        _clearBasketResults();
         return;
       }
       box.innerHTML = basketItems.map((item, idx) => `
@@ -1409,15 +1410,435 @@
       });
       if (res.ok) {
         await loadMerchantOrders();
+        if (typeof _trackedOrderCode !== 'undefined' && _trackedOrderCode === orderCode.toUpperCase()) {
+          await _fetchAndRenderTrackedOrder(_trackedOrderCode);
+        }
       } else {
         const data = await res.json();
         alert(data.detail || 'Could not update order status.');
       }
     }
 
-    // Initialize empty basket state & auth session on page load
+        // ==================== RESERVE / PLACE ORDER MODAL ====================
+
+    let pendingOrderPayload = null;
+
+    function openReserveModal(pharmacyId, pharmacyName, items) {
+      pendingOrderPayload = {
+        pharmacy_id: pharmacyId,
+        pharmacy_name: pharmacyName || 'Selected Pharmacy',
+        items: items || []
+      };
+      document.getElementById('reserve-pharmacy-label').textContent = pendingOrderPayload.pharmacy_name;
+      document.getElementById('reserve-items-summary').innerHTML = pendingOrderPayload.items
+        .map(i => `<div>? <strong>${i.label || i.drug_id}</strong> &times; ${i.quantity || 1}</div>`)
+        .join('') || '<div>Selected prescription items</div>';
+      document.getElementById('reserve-order-form').classList.remove('hidden');
+      document.getElementById('reserve-success').classList.add('hidden');
+      document.getElementById('reserve-error').classList.add('hidden');
+      document.getElementById('reserve-order-modal').classList.remove('hidden');
+    }
+
+    function closeReserveModal() {
+      document.getElementById('reserve-order-modal').classList.add('hidden');
+    }
+
+    function toggleReserveAddress() {
+      const isDelivery = document.getElementById('reserve-fulfillment-type').value === 'DELIVERY';
+      document.getElementById('reserve-address-wrap').classList.toggle('hidden', !isDelivery);
+      document.getElementById('reserve-delivery-address').required = isDelivery;
+    }
+
+    async function submitReserveOrder(e) {
+      e.preventDefault();
+      if (!pendingOrderPayload || !pendingOrderPayload.items.length) return;
+
+      const errBox = document.getElementById('reserve-error');
+      const btn = document.getElementById('reserve-submit-btn');
+      errBox.classList.add('hidden');
+
+      const patientName = document.getElementById('reserve-patient-name').value.trim().replace(/\s+/g, ' ');
+      const rawPhone = document.getElementById('reserve-patient-phone').value.trim().replace(/[\s\-()]+/g, '');
+      const normalizedPhone = rawPhone.replace(/^(\+91|91(?=\d{10}$)|0(?=\d{10}$))/, '');
+      const fulfillmentType = document.getElementById('reserve-fulfillment-type').value;
+      const deliveryAddress = document.getElementById('reserve-delivery-address').value.trim().replace(/\s+/g, ' ');
+
+      if (!/^[A-Za-z][A-Za-z\s.'-]{1,119}$/.test(patientName)) {
+        errBox.textContent = 'Enter a valid patient name (letters only, at least 2 characters).';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      if (!/^[6-9]\d{9}$/.test(normalizedPhone)) {
+        errBox.textContent = 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      if (fulfillmentType === 'DELIVERY' && (deliveryAddress.length < 10 || !/[A-Za-z]/.test(deliveryAddress))) {
+        errBox.textContent = 'Enter a complete delivery address (at least 10 characters with street/area details).';
+        errBox.classList.remove('hidden');
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = 'Placing Reservation...';
+
+      const payload = {
+        pharmacy_id: pendingOrderPayload.pharmacy_id,
+        prescription_id: typeof activePrescriptionId !== 'undefined' ? activePrescriptionId : null,
+        patient_name: patientName,
+        patient_phone: normalizedPhone,
+        fulfillment_type: fulfillmentType,
+        delivery_address: fulfillmentType === 'DELIVERY' ? deliveryAddress : null,
+        items: pendingOrderPayload.items.map(i => ({ drug_id: i.drug_id, quantity: i.quantity || 1 }))
+      };
+
+      try {
+        const res = await fetch('/api/v1/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          errBox.textContent = Array.isArray(data.detail) ? data.detail.map(d => d.msg).join(' ? ') : (data.detail || 'Could not place order.');
+          errBox.classList.remove('hidden');
+          return;
+        }
+        document.getElementById('reserve-order-form').classList.add('hidden');
+        document.getElementById('reserve-success-code').textContent = data.order_code;
+        document.getElementById('reserve-success-totals').textContent =
+          `Payable: ?${Number(data.total_payable).toFixed(2)} (You save ?${Number(data.total_savings).toFixed(2)}) ? ${data.fulfillment_type}`;
+        document.getElementById('reserve-success').classList.remove('hidden');
+        document.getElementById('track-order-input').value = data.order_code;
+        trackOrderByCode();
+      } catch (err) {
+        errBox.textContent = 'Network error while placing order.';
+        errBox.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Confirm Reservation (No Prepayment)';
+      }
+    }
+
+    let _trackPollTimer = null;
+    let _trackedOrderCode = null;
+
+    function stopLiveTracking() {
+      if (_trackPollTimer) {
+        clearInterval(_trackPollTimer);
+        _trackPollTimer = null;
+      }
+      _trackedOrderCode = null;
+      const box = document.getElementById('track-order-result');
+      if (box) box.classList.add('hidden');
+    }
+
+    function _renderOrderProgress(status, fulfillmentType) {
+      if (status === 'REJECTED') {
+        return `<div class="mt-2 px-2.5 py-1.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 font-semibold">Order Rejected by Pharmacist</div>`;
+      }
+      const step3Label = status === 'OUT_FOR_DELIVERY'
+        ? 'Out'
+        : (status === 'READY_FOR_PICKUP' ? 'Ready' : (fulfillmentType === 'DELIVERY' ? 'Out' : 'Ready'));
+      const rank = {
+        PLACED: 0,
+        PHARMACIST_APPROVED: 1,
+        READY_FOR_PICKUP: 2,
+        OUT_FOR_DELIVERY: 2,
+        COMPLETED: 3
+      };
+      const activeIdx = rank[status] ?? 0;
+      const labels = ['Placed', 'Approved', step3Label, 'Done'];
+      return `
+        <div class="mt-2.5 grid grid-cols-4 gap-1 text-[10px] text-center">
+          ${labels.map((label, idx) => `
+            <div>
+              <div class="h-1.5 rounded-full ${idx <= activeIdx ? 'bg-teal-600' : 'bg-slate-200'}"></div>
+              <div class="mt-1 ${idx <= activeIdx ? 'text-teal-800 font-semibold' : 'text-slate-400'}">${label}</div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    async function _fetchAndRenderTrackedOrder(code) {
+      const box = document.getElementById('track-order-result');
+      try {
+        const res = await fetch(`/api/v1/orders/${encodeURIComponent(code)}?_t=${Date.now()}`, {
+          cache: 'no-store'
+        });
+        const data = await res.json();
+        box.classList.remove('hidden');
+
+        if (!res.ok) {
+          if (_trackPollTimer) { clearInterval(_trackPollTimer); _trackPollTimer = null; }
+          box.innerHTML = `
+            <div class="flex justify-between items-center gap-2">
+              <span class="text-rose-700 font-semibold">${data.detail || 'Order not found.'}</span>
+              <button type="button" onclick="stopLiveTracking()" class="text-slate-400 hover:text-slate-700 text-sm">&times;</button>
+            </div>`;
+          return;
+        }
+
+        const isTerminal = data.status === 'COMPLETED' || data.status === 'REJECTED';
+        if (isTerminal && _trackPollTimer) {
+          clearInterval(_trackPollTimer);
+          _trackPollTimer = null;
+        }
+
+        const liveBadge = isTerminal
+          ? `<span class="text-[10px] font-semibold text-slate-400">FINAL</span>`
+          : `<span class="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>LIVE</span>`;
+
+        box.innerHTML = `
+          <div class="flex justify-between items-center gap-2 mb-1">
+            <div class="flex items-center gap-1.5">
+              <span class="font-mono font-bold text-slate-900">${data.order_code}</span>
+              ${liveBadge}
+            </div>
+            <button type="button" onclick="stopLiveTracking()" class="text-slate-400 hover:text-slate-700 text-sm leading-none">&times;</button>
+          </div>
+          <div class="mb-1">
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-100 text-teal-800">${data.status.replace(/_/g, ' ')}</span>
+          </div>
+          <div class="flex items-center justify-between gap-2 text-slate-600">
+            <span class="truncate">${data.pharmacy_name}</span>
+            <span class="font-semibold text-slate-900">?${Number(data.total_payable).toFixed(2)}</span>
+          </div>
+          ${_renderOrderProgress(data.status, data.fulfillment_type)}
+          ${data.pharmacist_note ? `<div class="mt-2 text-slate-500 border-t border-slate-100 pt-1.5">Note: ${data.pharmacist_note}</div>` : ''}
+        `;
+      } catch (err) {
+        // Keep polling on transient network blips
+      }
+    }
+
+    async function trackOrderByCode() {
+      const code = document.getElementById('track-order-input').value.trim().toUpperCase();
+      if (!code) return;
+      if (_trackPollTimer) {
+        clearInterval(_trackPollTimer);
+        _trackPollTimer = null;
+      }
+      _trackedOrderCode = code;
+      await _fetchAndRenderTrackedOrder(code);
+      _trackPollTimer = setInterval(() => {
+        if (_trackedOrderCode) _fetchAndRenderTrackedOrder(_trackedOrderCode);
+      }, 4000);
+    }
+
+    // Auto-attach "Reserve / Place Order" button next to any Voucher Lock button rendered in cards
+    const _reserveObserver = new MutationObserver(() => {
+      document.querySelectorAll('button[onclick*="lock"], button[onclick*="Voucher"], button[onclick*="voucher"]').forEach(btn => {
+        if (btn.dataset.reserveAttached || btn.id === 'reserve-submit-btn') return;
+        const onclickStr = btn.getAttribute('onclick') || '';
+        const uuids = onclickStr.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) || [];
+        if (!uuids.length) return;
+        btn.dataset.reserveAttached = '1';
+
+        const pharmacyId = uuids[0];
+        const card = btn.closest('.rounded-xl, .rounded-lg, .border, div');
+        const heading = card ? card.querySelector('h3, h4, .font-bold, .font-semibold') : null;
+        const pharmacyName = heading ? heading.textContent.trim().slice(0, 60) : 'Selected Pharmacy';
+
+        const reserveBtn = document.createElement('button');
+        reserveBtn.type = 'button';
+        reserveBtn.textContent = 'Reserve / Place Order';
+        reserveBtn.className = 'ml-2 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg';
+        reserveBtn.onclick = () => {
+          const inBasketView = !!btn.closest('#view-basket, #basket-results');
+          const bList = (typeof basket !== 'undefined' && Array.isArray(basket) && basket.length)
+            ? basket
+            : ((typeof basketItems !== 'undefined' && Array.isArray(basketItems) && basketItems.length) ? basketItems : []);
+
+          if (inBasketView && bList.length) {
+            openReserveModal(pharmacyId, pharmacyName, bList.map(b => ({
+              drug_id: b.drug_id || b.id,
+              label: b.brand_name || b.name || b.drug_id,
+              quantity: b.quantity || 1
+            })));
+            return;
+          }
+
+          const drugObj = (typeof selectedDrug !== 'undefined' && selectedDrug)
+            ? selectedDrug
+            : ((typeof currentDrug !== 'undefined' && currentDrug)
+                ? currentDrug
+                : ((typeof activeDrug !== 'undefined' && activeDrug) ? activeDrug : null));
+
+          if (drugObj && (drugObj.id || drugObj.drug_id)) {
+            openReserveModal(pharmacyId, pharmacyName, [{
+              drug_id: drugObj.id || drugObj.drug_id,
+              label: `${drugObj.brand_name || 'Medicine'}${drugObj.strength ? ' (' + drugObj.strength + ')' : ''}`,
+              quantity: 1
+            }]);
+          } else if (uuids.length >= 2) {
+            openReserveModal(pharmacyId, pharmacyName, [{
+              drug_id: uuids[1],
+              label: 'Selected Medicine',
+              quantity: 1
+            }]);
+          } else if (bList.length) {
+            openReserveModal(pharmacyId, pharmacyName, bList.map(b => ({
+              drug_id: b.drug_id || b.id,
+              label: b.brand_name || b.name || b.drug_id,
+              quantity: b.quantity || 1
+            })));
+          } else {
+            alert('Select a medicine or add items to your basket first.');
+          }
+        };
+        btn.insertAdjacentElement('afterend', reserveBtn);
+      });
+    });
+    _reserveObserver.observe(document.body, { childList: true, subtree: true });
+
+        // Sync Basket Optimizer UI:
+    // - 0 items: clear stale results immediately
+    // - 1 item: keep Optimize button + Option A (Lock / Reserve / Directions) visible; hide ONLY Option B (Optimal Split)
+    // - 2+ items: show both Option A and Option B
+    function _getBasketItemCount() {
+      if (typeof basket !== 'undefined' && Array.isArray(basket)) return basket.length;
+      if (typeof basketItems !== 'undefined' && Array.isArray(basketItems)) return basketItems.length;
+      return document.querySelectorAll('#basket-items-list > div, #basket-list > div').length;
+    }
+
+    function _syncSplitOptionVisibility() {
+      const count = _getBasketItemCount();
+      const scope = document.getElementById('view-basket') || document.body;
+
+      // 1. Always keep Optimize / Compare / Lock / Reserve buttons visible
+      scope.querySelectorAll('button').forEach(btn => {
+        const text = (btn.textContent || '').toLowerCase();
+        const onclick = (btn.getAttribute('onclick') || '').toLowerCase();
+        if (
+          text.includes('optimize') ||
+          text.includes('compare') ||
+          text.includes('reserve') ||
+          text.includes('place order') ||
+          text.includes('lock') ||
+          onclick.includes('optimize')
+        ) {
+          btn.classList.remove('hidden');
+        }
+      });
+
+      // 2. If basket is empty, clear/hide stale optimization results
+      const resultsEl =
+        document.getElementById('basket-results') ||
+        document.getElementById('optimizer-results') ||
+        document.getElementById('basket-output');
+
+      if (count === 0) {
+        if (resultsEl) {
+          resultsEl.innerHTML = '';
+          resultsEl.classList.add('hidden');
+        }
+        return;
+      }
+
+      if (resultsEl) {
+        resultsEl.classList.remove('hidden');
+      }
+
+      // 3. Toggle ONLY the "OPTION B ? OPTIMAL SPLIT" card based on whether 2+ medicines are selected
+      const showSplit = count >= 2;
+      (resultsEl || scope).querySelectorAll('div').forEach(el => {
+        const firstLine = (el.textContent || '').trim().slice(0, 80).toUpperCase();
+        if (firstLine.startsWith('OPTION B') && el.className && el.className.includes('rounded')) {
+          el.classList.toggle('hidden', !showSplit);
+        }
+      });
+    }
+
+    const _splitVisibilityObserver = new MutationObserver(() => _syncSplitOptionVisibility());
+    _splitVisibilityObserver.observe(document.body, { childList: true, subtree: true });
+
+        function _clearBasketResults() {
+      const hideIds = ["all-stores-box", "basket-comparison-grid", "basket-recommendation"];
+      const clearIds = ["all-stores-table", "basket-recommendation", "single-store-panel", "split-plan-panel"];
+      clearIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+          el.innerHTML = '';
+          if (!hideIds.includes(id)) el.classList.remove('hidden');
+        }
+      });
+      hideIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+      });
+    }
+
+// Initialize empty basket state & auth session on page load
     renderBasketItems();
     renderAuthUI();
   </script>
+
+  <!-- Reserve & Order Modal (Click-and-Collect / Pay on Delivery) -->
+  <div id="reserve-order-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
+      <div class="flex justify-between items-start gap-2">
+        <div>
+          <h3 class="text-lg font-bold text-slate-900">Reserve / Place Order</h3>
+          <p id="reserve-pharmacy-label" class="text-xs text-teal-700 font-semibold"></p>
+        </div>
+        <button type="button" onclick="closeReserveModal()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
+      </div>
+
+      <div id="reserve-items-summary" class="text-xs bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1 text-slate-700"></div>
+
+      <form id="reserve-order-form" onsubmit="submitReserveOrder(event)" class="space-y-3 text-sm">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Patient Name</label>
+          <input id="reserve-patient-name" type="text" required minlength="2" maxlength="120" pattern="[A-Za-z][A-Za-z\s.'-]{1,119}" title="Letters, spaces, dots, or hyphens only" placeholder="e.g. Rohan Verma" class="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Mobile Number</label>
+          <input id="reserve-patient-phone" type="tel" required maxlength="15" placeholder="10-digit mobile (e.g. 9876543210)" class="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Fulfillment Method</label>
+          <select id="reserve-fulfillment-type" onchange="toggleReserveAddress()" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white">
+            <option value="PICKUP">Store Pickup (Pay at Counter)</option>
+            <option value="DELIVERY">Home Delivery (Pay on Delivery)</option>
+          </select>
+        </div>
+        <div id="reserve-address-wrap" class="hidden">
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Delivery Address</label>
+          <textarea id="reserve-delivery-address" rows="2" placeholder="House/Flat No., Street, Landmark" class="w-full px-3 py-2 border border-slate-300 rounded-lg"></textarea>
+        </div>
+
+        <div id="reserve-error" class="hidden text-xs p-2.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200"></div>
+
+        <button id="reserve-submit-btn" type="submit" class="w-full bg-teal-600 hover:bg-teal-700 text-white font-bold py-2.5 rounded-lg">
+          Confirm Reservation (No Prepayment)
+        </button>
+      </form>
+
+      <div id="reserve-success" class="hidden space-y-3 text-sm">
+        <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5">
+          <div class="text-xs font-semibold text-emerald-700 uppercase">Order Reserved</div>
+          <div class="text-2xl font-mono font-extrabold text-emerald-950" id="reserve-success-code"></div>
+          <div class="text-xs text-emerald-900" id="reserve-success-totals"></div>
+          <div class="text-xs text-slate-600">Status: <strong>PLACED</strong> ? awaiting pharmacist verification.</div>
+        </div>
+        <button type="button" onclick="closeReserveModal()" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2 rounded-lg">
+          Done
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Track Order Floating Bar -->
+  <div class="fixed bottom-4 right-4 z-40">
+    <div class="bg-white border border-slate-200 shadow-lg rounded-xl p-2.5 flex items-center gap-2 text-xs">
+      <input id="track-order-input" type="text" placeholder="Track ORD-XXXXXX" class="w-36 px-2.5 py-1.5 border border-slate-300 rounded-md font-mono uppercase" />
+      <button type="button" onclick="trackOrderByCode()" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-md">
+        Track
+      </button>
+    </div>
+    <div id="track-order-result" class="hidden mt-2 bg-white border border-slate-200 shadow-lg rounded-xl p-3 text-xs max-w-xs"></div>
+  </div>
 </body>
 </html>

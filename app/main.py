@@ -68,7 +68,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="RxPrice Transparency API (Phase 4)",
+    title="DawaDekho API",
     version="0.4.0",
     lifespan=lifespan,
 )

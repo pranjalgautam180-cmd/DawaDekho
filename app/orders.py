@@ -1,3 +1,4 @@
+import re
 import secrets
 from datetime import datetime
 from decimal import Decimal
@@ -5,7 +6,7 @@ from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.auth import assert_pharmacy_access, get_current_user
 
@@ -35,14 +36,51 @@ class OrderItemInput(BaseModel):
     quantity: int = Field(1, ge=1, le=50)
 
 
+NAME_RE = re.compile(r"^[A-Za-z][A-Za-z\s.'-]{1,119}$")
+INDIAN_MOBILE_RE = re.compile(r"^[6-9]\d{9}$")
+
+
 class OrderCreateRequest(BaseModel):
     pharmacy_id: UUID
     prescription_id: Optional[UUID] = None
     patient_name: str = Field(..., min_length=2, max_length=120)
-    patient_phone: str = Field(..., min_length=8, max_length=20)
+    patient_phone: str = Field(..., min_length=10, max_length=20)
     fulfillment_type: Literal["PICKUP", "DELIVERY"] = "PICKUP"
     delivery_address: Optional[str] = Field(None, max_length=500)
     items: list[OrderItemInput] = Field(..., min_length=1, max_length=25)
+
+    @field_validator("patient_name")
+    @classmethod
+    def validate_patient_name(cls, v: str) -> str:
+        cleaned = " ".join(v.strip().split())
+        if not NAME_RE.match(cleaned):
+            raise ValueError("Enter a valid patient name (letters, spaces, dots, or hyphens only; no numbers).")
+        return cleaned
+
+    @field_validator("patient_phone")
+    @classmethod
+    def validate_patient_phone(cls, v: str) -> str:
+        digits = re.sub(r"[\s\-()]+", "", v.strip())
+        if digits.startswith("+91"):
+            digits = digits[3:]
+        elif digits.startswith("91") and len(digits) == 12:
+            digits = digits[2:]
+        elif digits.startswith("0") and len(digits) == 11:
+            digits = digits[1:]
+        if not INDIAN_MOBILE_RE.match(digits):
+            raise ValueError("Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.")
+        return digits
+
+    @model_validator(mode="after")
+    def validate_delivery_address(self):
+        addr = " ".join((self.delivery_address or "").strip().split())
+        if self.fulfillment_type == "DELIVERY":
+            if len(addr) < 10 or not re.search(r"[A-Za-z]", addr):
+                raise ValueError("Enter a complete delivery address (at least 10 characters with street/area details).")
+            self.delivery_address = addr
+        else:
+            self.delivery_address = addr or None
+        return self
 
 
 class OrderStatusUpdateRequest(BaseModel):
