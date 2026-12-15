@@ -51,22 +51,25 @@ VOUCHER_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 pool: AsyncConnectionPool | None = None
 
 
-async def _ensure_cloud_schema() -> None:
-    if not DATABASE_URL:
-        return
-    async with psycopg.AsyncConnection.connect(DATABASE_URL, autocommit=True) as conn:
-        cur = await conn.execute("SELECT to_regclass('public.drugs_master');")
+async def _ensure_cloud_schema(db_pool: AsyncConnectionPool) -> None:
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT to_regclass('public.drugs_master') AS tbl;")
         row = await cur.fetchone()
-        exists = (row[0] if isinstance(row, tuple) else row.get("to_regclass")) if row else None
+        exists = (row["tbl"] if isinstance(row, dict) else row[0]) if row else None
         if exists:
             return
-        await conn.execute("CREATE EXTENSION IF NOT EXISTS postgis;")
-        await conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm;")
-        root = Path(__file__).resolve().parent.parent
-        for rel_path in ["db/init.sql", "db/phase2.sql", "db/phase3.sql", "db/phase4.sql", "db/orders.sql"]:
-            sql_file = root / rel_path
-            if sql_file.exists():
-                await conn.execute(sql_file.read_text(encoding="utf-8"))
+        await conn.set_autocommit(True)
+        try:
+            await conn.execute("CREATE EXTENSION IF NOT EXISTS postgis;")
+            await conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm;")
+            root = Path(__file__).resolve().parent.parent
+            for rel_path in ["db/init.sql", "db/phase2.sql", "db/phase3.sql", "db/phase4.sql", "db/orders.sql"]:
+                sql_file = root / rel_path
+                if sql_file.exists():
+                    await conn.execute(sql_file.read_text(encoding="utf-8"))
+        finally:
+            await conn.set_autocommit(False)
+
 
 
 @asynccontextmanager
@@ -83,7 +86,7 @@ async def lifespan(app: FastAPI):
     )
     await pool.open()
     app.state.pool = pool
-    await _ensure_cloud_schema()
+    await _ensure_cloud_schema(pool)
     await seed_demo_users(pool)
     yield
     await pool.close()
