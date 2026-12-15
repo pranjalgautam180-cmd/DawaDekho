@@ -58,40 +58,22 @@
 
     <!-- ==================== 1. PATIENT FINDER ==================== -->
     <section id="view-patient" class="space-y-6">
-      <!-- Chronic-Care One-Tap Reorder Bar (Phone Lookup + Local Cache) -->
-      <div id="dd-reorder-banner" class="max-w-[1100px] mx-auto p-3.5 rounded-xl border border-amber-300 bg-amber-50/90 shadow-sm space-y-2.5">
-        <!-- Phone Number Entry Row -->
-        <form id="dd-reorder-phone-form" onsubmit="lookupOrderByPhone(event)" class="flex flex-wrap items-center justify-between gap-2.5">
+      <!-- Chronic-Care One-Tap Reorder Banner -->
+      <div id="dd-reorder-banner" class="hidden max-w-[1100px] mx-auto p-4 rounded-xl border border-amber-300 bg-amber-50/90 shadow-sm flex flex-wrap justify-between items-center gap-3">
+        <div class="space-y-0.5">
           <div class="flex items-center gap-2">
             <span class="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-950">Quick Reorder</span>
-            <span id="dd-reorder-prompt-label" class="text-xs font-medium text-amber-950">Enter your 10-digit mobile number to pull up your last medicines:</span>
+            <span id="dd-reorder-meta" class="text-xs text-amber-900 font-medium"></span>
           </div>
-          <div class="flex items-center gap-2 flex-wrap">
-            <input id="dd-quick-phone-input" type="tel" maxlength="15" placeholder="e.g. 9876543210"
-              class="w-40 px-3 py-1.5 text-xs bg-white border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600 font-mono" />
-            <button id="dd-quick-phone-btn" type="submit"
-              class="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">
-              Find Last Rx &rarr;
-            </button>
-          </div>
-        </form>
-
-        <div id="dd-reorder-lookup-msg" class="hidden text-xs"></div>
-
-        <!-- Saved / Found Order Ready to Reorder -->
-        <div id="dd-reorder-ready-row" class="hidden pt-2 border-t border-amber-200/80 flex flex-wrap justify-between items-center gap-3">
-          <div class="space-y-0.5">
-            <div id="dd-reorder-meta" class="text-xs text-amber-900 font-medium"></div>
-            <div id="dd-reorder-items-text" class="text-sm font-bold text-slate-900"></div>
-          </div>
-          <div class="flex items-center gap-2">
-            <button type="button" onclick="triggerOneTapReorder()" class="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold shadow-sm">
-              Reorder Last Medicines &rarr;
-            </button>
-            <button type="button" onclick="clearSavedReorder()" title="Clear saved order" class="px-2 py-1.5 text-xs text-slate-500 hover:text-slate-800">
-              &times;
-            </button>
-          </div>
+          <div id="dd-reorder-items-text" class="text-sm font-bold text-slate-900"></div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="triggerOneTapReorder()" class="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold shadow-sm">
+            Reorder Last Medicines &rarr;
+          </button>
+          <button type="button" onclick="clearSavedReorder()" title="Dismiss saved reorder" class="px-2 py-1.5 text-xs text-slate-500 hover:text-slate-800">
+            &times;
+          </button>
         </div>
       </div>
 
@@ -2778,18 +2760,13 @@
 
     // ==================== ONE-TAP REORDER & WHATSAPP HANDOFF ====================
     const DD_REORDER_KEY = 'dawadekho_last_order_v1';
-    const DD_PHONE_KEY = 'dawadekho_guest_phone_v1';
-
-    function normalizeIndianMobileInput(raw) {
-      let digits = String(raw || '').replace(/\D/g, '');
-      if (digits.startsWith('91') && digits.length === 12) digits = digits.slice(2);
-      else if (digits.startsWith('0') && digits.length === 11) digits = digits.slice(1);
-      return /^[6-9]\d{9}$/.test(digits) ? digits : '';
-    }
 
     function formatIndianWhatsAppPhone(rawPhone) {
-      const digits = normalizeIndianMobileInput(rawPhone);
-      return digits ? `91${digits}` : '';
+      if (!rawPhone) return '';
+      let digits = String(rawPhone).replace(/\D/g, '');
+      if (digits.startsWith('91') && digits.length === 12) digits = digits.slice(2);
+      else if (digits.startsWith('0') && digits.length === 11) digits = digits.slice(1);
+      return /^[6-9]\d{9}$/.test(digits) ? `91${digits}` : '';
     }
 
     function buildWhatsAppOrderUrl(orderData) {
@@ -2824,13 +2801,13 @@
       }
     }
 
-    function saveOrderToLocalStorage(orderData, reqPayload) {
+    function saveOrderToLocalStorage(orderData, reqPayload, pendingMeta) {
       try {
         const metaMap = {};
         if (typeof basketItems !== 'undefined' && Array.isArray(basketItems)) {
           basketItems.forEach(b => { metaMap[String(b.drug_id)] = b; });
         }
-        const savedItems = (orderData.items || (reqPayload && reqPayload.items) || []).map(it => {
+        const savedItems = (orderData.items || reqPayload.items || []).map(it => {
           const prev = metaMap[String(it.drug_id)] || {};
           return {
             drug_id: String(it.drug_id),
@@ -2841,174 +2818,21 @@
             quantity: Number(it.quantity || 1)
           };
         });
-        const phone = (reqPayload && reqPayload.patient_phone) || orderData.patient_phone || '';
-        if (phone) localStorage.setItem(DD_PHONE_KEY, phone);
         const record = {
-          saved_at: orderData.created_at || new Date().toISOString(),
+          saved_at: new Date().toISOString(),
           order_code: orderData.order_code,
-          pharmacy_id: String(orderData.pharmacy_id || (reqPayload && reqPayload.pharmacy_id) || ''),
+          pharmacy_id: String(orderData.pharmacy_id || reqPayload.pharmacy_id || ''),
           pharmacy_name: orderData.pharmacy_name || '',
           pharmacy_phone: orderData.pharmacy_phone || '',
-          patient_name: (reqPayload && reqPayload.patient_name) || orderData.patient_name || '',
-          patient_phone: phone,
-          fulfillment_type: (reqPayload && reqPayload.fulfillment_type) || orderData.fulfillment_type || 'PICKUP',
-          delivery_address: (reqPayload && reqPayload.delivery_address) || orderData.delivery_address || '',
+          patient_name: reqPayload.patient_name || '',
+          patient_phone: reqPayload.patient_phone || '',
+          fulfillment_type: reqPayload.fulfillment_type || 'PICKUP',
+          delivery_address: reqPayload.delivery_address || '',
           total_payable: Number(orderData.total_payable || 0),
           items: savedItems
         };
         localStorage.setItem(DD_REORDER_KEY, JSON.stringify(record));
         refreshReorderUI();
-      } catch (_) {}
-    }
-
-    async function lookupOrderByPhone(event) {
-      if (event) event.preventDefault();
-      const inputEl = document.getElementById('dd-quick-phone-input');
-      const btnEl = document.getElementById('dd-quick-phone-btn');
-      const msgEl = document.getElementById('dd-reorder-lookup-msg');
-      const digits = normalizeIndianMobileInput(inputEl ? inputEl.value : '');
-
-      if (!digits) {
-        if (msgEl) {
-          msgEl.className = 'text-xs text-rose-700 font-medium';
-          msgEl.textContent = 'Enter a valid 10-digit Indian mobile number (starting with 6–9).';
-          msgEl.classList.remove('hidden');
-        }
-        return;
-      }
-
-      try { localStorage.setItem(DD_PHONE_KEY, digits); } catch (_) {}
-      if (inputEl) inputEl.value = digits;
-      if (btnEl) { btnEl.disabled = true; btnEl.textContent = 'Searching...'; }
-      if (msgEl) msgEl.classList.add('hidden');
-
-      try {
-        const res = await fetch(`/api/v1/orders/by-phone/${encodeURIComponent(digits)}`);
-        const orders = await res.json();
-        if (!res.ok) {
-          if (msgEl) {
-            msgEl.className = 'text-xs text-rose-700 font-medium';
-            msgEl.textContent = orders.detail || 'Could not look up orders.';
-            msgEl.classList.remove('hidden');
-          }
-          return;
-        }
-        if (!Array.isArray(orders) || !orders.length) {
-          if (msgEl) {
-            msgEl.className = 'text-xs text-teal-800 font-medium';
-            msgEl.textContent = `Mobile ${digits} saved for 1-tap checkout! No past orders found yet — place your first order below.`;
-            msgEl.classList.remove('hidden');
-          }
-          return;
-        }
-        const latest = orders[0];
-        saveOrderToLocalStorage(latest, null);
-        if (msgEl) {
-          msgEl.className = 'text-xs text-emerald-800 font-medium';
-          msgEl.textContent = `Found ${orders.length} past order${orders.length > 1 ? 's' : ''} for ${digits}. Loaded latest (${latest.order_code}) below.`;
-          msgEl.classList.remove('hidden');
-        }
-      } catch (_) {
-        if (msgEl) {
-          msgEl.className = 'text-xs text-rose-700 font-medium';
-          msgEl.textContent = 'Network error while looking up your number.';
-          msgEl.classList.remove('hidden');
-        }
-      } finally {
-        if (btnEl) { btnEl.disabled = false; btnEl.textContent = 'Find Last Rx →'; }
-      }
-    }
-
-    function refreshReorderUI() {
-      const saved = getSavedReorder();
-      const savedPhone = (saved && saved.patient_phone) || localStorage.getItem(DD_PHONE_KEY) || '';
-      const phoneInput = document.getElementById('dd-quick-phone-input');
-      const promptLabel = document.getElementById('dd-reorder-prompt-label');
-      const readyRow = document.getElementById('dd-reorder-ready-row');
-      const basketBtn = document.getElementById('basket-reorder-last-btn');
-
-      if (phoneInput && !phoneInput.value && savedPhone) {
-        phoneInput.value = savedPhone;
-      }
-
-      if (!saved || !Array.isArray(saved.items) || !saved.items.length) {
-        if (readyRow) readyRow.classList.add('hidden');
-        if (basketBtn) basketBtn.classList.add('hidden');
-        if (promptLabel) {
-          promptLabel.textContent = savedPhone
-            ? `Saved mobile ${savedPhone} — click Find Last Rx or search medicines below:`
-            : 'Enter your 10-digit mobile number to pull up your last medicines:';
-        }
-        return;
-      }
-
-      if (promptLabel) {
-        promptLabel.textContent = `Linked to ${saved.patient_phone || 'your device'} (enter another number to switch):`;
-      }
-      if (basketBtn) basketBtn.classList.remove('hidden');
-      if (readyRow) {
-        const metaEl = document.getElementById('dd-reorder-meta');
-        const itemsEl = document.getElementById('dd-reorder-items-text');
-        const when = saved.saved_at ? new Date(saved.saved_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '';
-        if (metaEl) {
-          metaEl.textContent = `${saved.pharmacy_name ? saved.pharmacy_name + ' • ' : ''}${saved.order_code || 'Previous Basket'}${when ? ' (' + when + ')' : ''}`;
-        }
-        if (itemsEl) {
-          itemsEl.textContent = saved.items.map(i => `${i.brand_name} ×${i.quantity}`).join(', ');
-        }
-        readyRow.classList.remove('hidden');
-      }
-    }
-
-    function clearSavedReorder() {
-      try { localStorage.removeItem(DD_REORDER_KEY); } catch (_) {}
-      const msgEl = document.getElementById('dd-reorder-lookup-msg');
-      if (msgEl) msgEl.classList.add('hidden');
-      refreshReorderUI();
-    }
-
-    async function triggerOneTapReorder() {
-      const saved = getSavedReorder();
-      if (!saved || !Array.isArray(saved.items) || !saved.items.length) {
-        alert('Enter your mobile number in the Quick Reorder bar first.');
-        return;
-      }
-      basketItems = saved.items.map(i => ({ ...i }));
-      renderBasketItems();
-      switchTab('basket');
-      await runBasketOptimizer();
-    }
-
-    function prefillReserveFromStorage() {
-      const saved = getSavedReorder();
-      const fallbackPhone = localStorage.getItem(DD_PHONE_KEY) || '';
-      const nameEl = document.getElementById('reserve-patient-name');
-      const phoneEl = document.getElementById('reserve-patient-phone');
-      const typeEl = document.getElementById('reserve-fulfillment-type');
-      const addrEl = document.getElementById('reserve-delivery-address');
-      if (nameEl && !nameEl.value && saved && saved.patient_name) nameEl.value = saved.patient_name;
-      if (phoneEl && !phoneEl.value) {
-        phoneEl.value = (saved && saved.patient_phone) ? saved.patient_phone : fallbackPhone;
-      }
-      if (typeEl && saved && saved.fulfillment_type) {
-        typeEl.value = saved.fulfillment_type;
-        if (typeof toggleReserveAddress === 'function') toggleReserveAddress();
-      }
-      if (addrEl && !addrEl.value && saved && saved.delivery_address) addrEl.value = saved.delivery_address;
-    }
-
-    if (typeof window.openReserveModal === 'function') {
-      const _origOpenReserveModal = window.openReserveModal;
-      window.openReserveModal = function(...args) {
-        _origOpenReserveModal.apply(this, args);
-        prefillReserveFromStorage();
-      };
-    }
-
-// Initialize empty basket state & auth session on page load
-    renderBasketItems();
-    renderAuthUI();
-    refreshReorderUI();
       } catch (_) {}
     }
 
