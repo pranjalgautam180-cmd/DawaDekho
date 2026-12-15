@@ -1384,7 +1384,8 @@
               ${Number(q.savings_pct) > 0 ? `<span class="inline-block mt-1 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">Save ${Number(q.savings_pct).toFixed(1)}% vs MRP</span>` : '<span class="inline-block mt-1 text-xs text-rose-600">Full MRP</span>'}
             </div>
             <div class="flex flex-wrap gap-2">
-              ${q.is_partner ? `<button onclick="lockSinglePrice('${q.pharmacy_id}')" class="px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700">Lock Price (24h)</button>` : ''}
+              ${q.is_partner ? `<button data-reserve-attached="1" onclick="lockSinglePrice('${q.pharmacy_id}')" class="px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700">Lock Price (24h)</button>` : ''}
+              <button type="button" data-pharmacy-id="${q.pharmacy_id}" data-pharmacy-name="${q.pharmacy_name}" onclick="openReserveForSingleDrug(this.dataset.pharmacyId, this.dataset.pharmacyName)" class="px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800">Reserve / Place Order</button>
               <a href="tel:${q.phone}" class="px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg hover:bg-slate-50">Call</a>
               <a href="https://www.google.com/maps/dir/?api=1&destination=${q.lat},${q.lng}" target="_blank" class="px-3 py-1.5 text-xs font-semibold bg-teal-600 text-white rounded-lg hover:bg-teal-700">Directions</a>
             </div>
@@ -1909,12 +1910,30 @@
     }
 
     async function loadSampleBasket() {
+      // Snap to seeded Gomti Nagar hub & >=10 km radius so all 3 demo chronic drugs have verified quotes
+      const latEl = document.getElementById('lat');
+      const lngEl = document.getElementById('lng');
+      const radEl = document.getElementById('basket-radius');
+      const statusEl = document.getElementById('gps-status-label');
+      if (latEl) latEl.value = '26.8530';
+      if (lngEl) lngEl.value = '81.0000';
+      if (radEl && parseFloat(radEl.value || '5') < 10) radEl.value = '10';
+      if (statusEl) {
+        statusEl.textContent = 'Active location: Gomti Nagar, Lucknow (26.8530, 81.0000)';
+      }
+
       basketItems = [
         { drug_id: '20000000-0000-0000-0000-000000000005', brand_name: 'Telma 40', strength: '40 mg', release_type: 'IR', mrp: 268.00, quantity: 1 },
         { drug_id: '20000000-0000-0000-0000-000000000001', brand_name: 'Glycomet-SR 500', strength: '500 mg', release_type: 'SR', mrp: 48.00, quantity: 2 },
         { drug_id: '20000000-0000-0000-0000-000000000003', brand_name: 'Atorva 10', strength: '10 mg', release_type: 'IR', mrp: 105.00, quantity: 1 }
       ];
       renderBasketItems();
+      await runBasketOptimizer();
+    }
+
+    async function expandBasketRadiusAndRetry(newRadiusKm = 15) {
+      const radEl = document.getElementById('basket-radius');
+      if (radEl) radEl.value = String(newRadiusKm);
       await runBasketOptimizer();
     }
 
@@ -2011,8 +2030,9 @@
               </div>
             `).join('')}
           </div>
-          <div class="flex gap-2 pt-2">
-            ${s.is_partner ? `<button onclick='createVoucher("${s.pharmacy_id}", ${lockPayload})' class="flex-1 py-2 bg-teal-600 text-white text-xs font-semibold rounded-lg hover:bg-teal-700">Lock Full Basket (24h)</button>` : ''}
+          <div class="flex flex-wrap gap-2 pt-2">
+            ${s.is_partner ? `<button data-reserve-attached="1" onclick='createVoucher("${s.pharmacy_id}", ${lockPayload})' class="flex-1 py-2 bg-teal-600 text-white text-xs font-semibold rounded-lg hover:bg-teal-700">Lock Full Basket (24h)</button>` : ''}
+            <button type="button" data-pharmacy-id="${s.pharmacy_id}" data-pharmacy-name="${s.pharmacy_name}" onclick="openReserveForStore(this.dataset.pharmacyId, this.dataset.pharmacyName)" class="flex-1 py-2 bg-slate-900 text-white text-xs font-semibold rounded-lg hover:bg-slate-800">Reserve / Place Order</button>
             <a href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}" target="_blank" class="px-3 py-2 border border-slate-300 text-xs font-semibold rounded-lg hover:bg-slate-50">Directions</a>
           </div>
         `;
@@ -2022,6 +2042,7 @@
 
       if (data.split_plan) {
         const sp = data.split_plan;
+        _lastSplitStops = Array.isArray(sp.stops) ? sp.stops : [];
         splitPanel.innerHTML = `
           <div class="flex justify-between items-start gap-2 border-b border-slate-100 pb-3">
             <div>
@@ -2055,7 +2076,8 @@
                   </ul>
                   <div class="flex gap-2 pt-1">
                     ${st.is_partner ? `<button onclick='createVoucher("${st.pharmacy_id}", ${stopItemsJson})' class="px-3 py-1.5 bg-emerald-600 text-white font-semibold rounded-md hover:bg-emerald-700">Lock Stop ${idx + 1} Voucher (24h)</button>` : ''}
-                    <a href="https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lng}" target="_blank" class="px-2.5 py-1.5 border border-slate-300 bg-white font-semibold rounded-md hover:bg-slate-100">Directions</a>
+                    <button type="button" data-pharmacy-id="${st.pharmacy_id}" data-pharmacy-name="${st.pharmacy_name}" data-stop-idx="${idx}" onclick="openReserveForSplitStop(this)" class="px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-lg hover:bg-slate-800">Reserve Stop</button>
+                  <a href="https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lng}" target="_blank" class="px-2.5 py-1.5 border border-slate-300 bg-white font-semibold rounded-md hover:bg-slate-100">Directions</a>
                   </div>
                 </div>
               `;
@@ -2688,6 +2710,50 @@
       _trackPollTimer = setInterval(() => {
         if (_trackedOrderCode) _fetchAndRenderTrackedOrder(_trackedOrderCode);
       }, 4000);
+    }
+
+    let _lastSplitStops = [];
+
+    function openReserveForStore(pharmacyId, pharmacyName) {
+      const items = (typeof basketItems !== 'undefined' && Array.isArray(basketItems) && basketItems.length)
+        ? basketItems.map(b => ({
+            drug_id: b.drug_id || b.id,
+            label: b.brand_name || b.name || 'Medicine',
+            quantity: Number(b.quantity || 1)
+          }))
+        : [];
+      if (!items.length) {
+        alert('Add at least one medicine to your basket first.');
+        return;
+      }
+      openReserveModal(pharmacyId, pharmacyName, items);
+    }
+
+    function openReserveForSplitStop(btn) {
+      const pid = btn.dataset.pharmacyId;
+      const pname = btn.dataset.pharmacyName;
+      const idx = parseInt(btn.dataset.stopIdx || '-1', 10);
+      const stop = (_lastSplitStops && _lastSplitStops[idx]) ? _lastSplitStops[idx] : null;
+      if (stop && Array.isArray(stop.items) && stop.items.length) {
+        openReserveModal(pid, pname, stop.items.map(i => ({
+          drug_id: i.drug_id,
+          label: i.brand_name || 'Medicine',
+          quantity: Number(i.quantity || 1)
+        })));
+        return;
+      }
+      openReserveForStore(pid, pname);
+    }
+
+    function openReserveForSingleDrug(pharmacyId, pharmacyName) {
+      if (!selectedDrugId) return;
+      const label = document.getElementById('summary-title')?.textContent || 'Selected Medicine';
+      const qty = Math.max(1, parseInt(document.getElementById('lock-qty')?.value || '1', 10));
+      openReserveModal(pharmacyId, pharmacyName, [{
+        drug_id: selectedDrugId,
+        label,
+        quantity: qty
+      }]);
     }
 
     // Auto-attach "Reserve / Place Order" button next to any Voucher Lock button rendered in cards
