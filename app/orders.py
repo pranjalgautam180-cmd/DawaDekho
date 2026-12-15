@@ -103,6 +103,7 @@ class OrderResponse(BaseModel):
     order_code: str
     pharmacy_id: UUID
     pharmacy_name: str
+    pharmacy_phone: Optional[str] = None
     prescription_id: Optional[UUID] = None
     patient_name: str
     patient_phone: str
@@ -146,7 +147,7 @@ async def create_order(request: Request, payload: OrderCreateRequest):
     async with request.app.state.pool.connection() as conn:
         pharmacy = await (
             await conn.execute(
-                "SELECT id, name, base_discount_pct FROM pharmacies WHERE id = %(pid)s;",
+                "SELECT id, name, phone AS pharmacy_phone, base_discount_pct FROM pharmacies WHERE id = %(pid)s;",
                 {"pid": payload.pharmacy_id},
             )
         ).fetchone()
@@ -247,6 +248,7 @@ async def create_order(request: Request, payload: OrderCreateRequest):
     return OrderResponse(
         **order_row,
         pharmacy_name=pharmacy["name"],
+        pharmacy_phone=pharmacy.get("pharmacy_phone"),
         items=[OrderItemDetail(**ri) for ri in resolved_items],
     )
 
@@ -258,7 +260,7 @@ async def get_order_status(request: Request, order_code: str):
         row = await (
             await conn.execute(
                 """
-                SELECT o.*, p.name AS pharmacy_name
+                SELECT o.*, p.name AS pharmacy_name, p.phone AS pharmacy_phone
                 FROM orders o
                 JOIN pharmacies p ON p.id = o.pharmacy_id
                 WHERE o.order_code = %(code)s;
@@ -284,7 +286,7 @@ async def list_pharmacy_orders(
     assert_pharmacy_access(user, pharmacy_id)
 
     sql = """
-        SELECT o.*, p.name AS pharmacy_name
+        SELECT o.*, p.name AS pharmacy_name, p.phone AS pharmacy_phone
         FROM orders o
         JOIN pharmacies p ON p.id = o.pharmacy_id
         WHERE o.pharmacy_id = %(pid)s
@@ -312,7 +314,7 @@ async def update_order_status(
         existing = await (
             await conn.execute(
                 """
-                SELECT o.*, p.name AS pharmacy_name
+                SELECT o.*, p.name AS pharmacy_name, p.phone AS pharmacy_phone
                 FROM orders o
                 JOIN pharmacies p ON p.id = o.pharmacy_id
                 WHERE o.order_code = %(code)s;
@@ -348,4 +350,9 @@ async def update_order_status(
         await conn.commit()
         items = await _fetch_order_items(conn, updated["id"])
 
-    return OrderResponse(**updated, pharmacy_name=existing["pharmacy_name"], items=items)
+    return OrderResponse(
+        **updated,
+        pharmacy_name=existing["pharmacy_name"],
+        pharmacy_phone=existing.get("pharmacy_phone"),
+        items=items,
+    )
